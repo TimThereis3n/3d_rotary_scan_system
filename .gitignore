@@ -1,0 +1,91 @@
+﻿# CMake / Visual Studio build outputs
+**/build/
+**/CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+compile_commands.json
+.vs/
+*.suo
+*.user
+*.VC.db
+*.VC.VC.opendb
+*.obj
+*.o
+*.pdb
+*.ilk
+*.tlog
+*.lastbuildstate
+*.recipe
+
+# Local scratch and recovery copies
+/.matlab_pref/
+/_matlab_pref/
+/.ppt_build/
+/.restore_360_original/
+/.tmp_rotary_scan/
+
+# Large captured image datasets
+/applications/image_saved/rotary_scan/group_*/
+/applications/image_saved/cam_calib/Image__*.bmp
+
+# Generated reconstruction outputs
+/applications/reconstruction_matlab/reconstruction_results/**/*.mat
+/applications/reconstruction_matlab/reconstruction_results/**/*.ply
+/applications/reconstruction_matlab/reconstruction_results/**/*.asc
+/applications/reconstruction_matlab/reconstruction_results/**/*.png
+/applications/reconstruction_matlab/reconstruction_results/**/*.csv
+/applications/reconstruction_matlab/onegroup_depth_result/
+
+# Large calibration artifact stored externally
+/applications/reconstruction_matlab/depth_results/depth_calibration.mat
+
+# Generated AprilTag results
+/applications/image_saved/apriltag_rotation_result.mat
+/applications/image_saved/apriltag_rotation_result.csv
+/applications/image_saved/apriltag_rotation_detection.png
+
+# Local SDK binaries; document dependencies separately
+/drivers/CAMERACtrl/bin/
+/drivers/CAMERACtrl/lib/
+/drivers/DLP3010Ctrl/bin/
+/drivers/DLP3010Ctrl/lib/
+
+# Vendor-supplied servo gimbal materials
+/drivers/PLATFORMCtrl/WHEELTEC 舵机二自由度云台附送资料/
+
+# Initial source-only snapshot: exclude everything unless listed below.
+*
+!*/
+!/.gitignore
+!/AGENTS.md
+!/CMakeLists.txt
+!/README.md
+!/cmake/**/*.cmake
+!/applications/**/*.m
+!/applications/**/*.py
+!/applications/**/*.cpp
+!/applications/**/*.h
+!/applications/**/CMakeLists.txt
+!/drivers/*/CMakeLists.txt
+!/drivers/*/Sample/*.cpp
+!/drivers/CAMERACtrl/include/camera.h
+!/drivers/CAMERACtrl/src/camera.cpp
+!/drivers/PLATFORMCtrl/include/platform.h
+!/drivers/PLATFORMCtrl/src/platform.cpp
+!/drivers/DHPositionPlatformCtrl/include/platform.h
+!/drivers/DHPositionPlatformCtrl/src/platform.cpp
+!/drivers/DLP3010Ctrl/include/dlp_control.h
+!/drivers/DLP3010Ctrl/src/dlp_control.cpp
+!/drivers/DLP4500Ctrl/include/dlp_sdk.hpp
+!/drivers/DLP4500Ctrl/src/dlp_sdk.cpp
+
+# Never admit generated source from build/cache directories.
+**/build/
+**/CMakeFiles/
+**/.vs/
+/third_party/
+/.ppt_build/
+/.restore_360_original/
+/.tmp_rotary_scan/
+/.matlab_pref/
+/_matlab_pref/
