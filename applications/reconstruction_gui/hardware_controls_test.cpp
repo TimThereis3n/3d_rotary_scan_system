@@ -1,0 +1,358 @@
+#include "led_current_dialog.h"
+#include "main_window.h"
+#include "task_paths.h"
+#include <QApplication>
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDir>
+#include <QDoubleSpinBox>
+#include <QFile>
+#include <QFontDatabase>
+#include <QGridLayout>
+#include <QGroupBox>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QLineEdit>
+#include <QPushButton>
+#include <QRect>
+#include <QSettings>
+#include <QSpinBox>
+#include <QTabWidget>
+#include <QTemporaryDir>
+#include <iostream>
+#include <stdexcept>
+namespace {
+void check(bool value, const char *reason) {
+    if (!value)
+        throw std::runtime_error(reason);
+}
+} // namespace
+int main(int argc, char *argv[]) {
+    try {
+        QApplication app(argc, argv);
+#ifdef _WIN32
+        QFontDatabase::addApplicationFont(qEnvironmentVariable("WINDIR") + QStringLiteral("/Fonts/msyh.ttc"));
+        QFontDatabase::addApplicationFont(qEnvironmentVariable("WINDIR") + QStringLiteral("/Fonts/segoeui.ttf"));
+#endif
+        QTemporaryDir settings;
+        check(settings.isValid(), "temporary settings directory");
+        QTemporaryDir taskInputs;
+        check(taskInputs.isValid(), "temporary task input directory");
+        const auto writeCompleteCapture = [](const QString &directory) {
+            if (!QDir().mkpath(directory))
+                return false;
+            for (const auto &name : gui_task_paths::requiredCaptureImageNames()) {
+                QFile file(QDir(directory).filePath(name));
+                if (!file.open(QIODevice::WriteOnly) || file.write("stub") <= 0)
+                    return false;
+            }
+            return true;
+        };
+        check(writeCompleteCapture(taskInputs.filePath(QStringLiteral("named_capture"))),
+              "create a named nested capture folder with all 18 expected images");
+        const auto resolvedInput = gui_task_paths::resolveSingleGroupInput(taskInputs.path());
+        check(resolvedInput.name == QStringLiteral("named_capture") &&
+                  QDir(resolvedInput.root).filePath(resolvedInput.name) ==
+                      QDir(taskInputs.path()).filePath(QStringLiteral("named_capture")),
+              "single-view selection resolves one nested image folder without group_NNN naming");
+        QTemporaryDir directCapture;
+        check(directCapture.isValid() && writeCompleteCapture(directCapture.path()),
+              "create a direct arbitrary-name capture folder with all required images");
+        const auto directInput = gui_task_paths::resolveSingleGroupInput(directCapture.path());
+        check(QDir(directInput.root).filePath(directInput.name) == QDir(directCapture.path()).absolutePath(),
+              "single-view selection accepts any folder containing the exact 18-image set");
+        QTemporaryDir incompleteCapture;
+        check(incompleteCapture.isValid(), "temporary incomplete capture directory");
+        QFile oneImage(incompleteCapture.filePath(QStringLiteral("black.bmp")));
+        check(oneImage.open(QIODevice::WriteOnly) && oneImage.write("stub") > 0, "create an incomplete image set");
+        bool incompleteInputRejected = false;
+        try {
+            (void)gui_task_paths::resolveSingleGroupInput(incompleteCapture.path());
+        } catch (const std::runtime_error &) {
+            incompleteInputRejected = true;
+        }
+        check(incompleteInputRejected, "single-view input requires all 18 expected images");
+        check(writeCompleteCapture(taskInputs.filePath(QStringLiteral("second_capture"))),
+              "create a second nested capture folder");
+        bool ambiguousInputRejected = false;
+        try {
+            (void)gui_task_paths::resolveSingleGroupInput(taskInputs.path());
+        } catch (const std::runtime_error &) {
+            ambiguousInputRejected = true;
+        }
+        check(ambiguousInputRejected, "multiple complete nested image folders require an explicit selection");
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, settings.path());
+        QDir().mkpath(QDir(settings.path()).filePath(QStringLiteral("3D Rotate Reconstruction")));
+        MainWindow window;
+        auto *pages = window.findChild<QTabWidget *>("mainPages");
+        auto *resultsLayout = window.findChild<QHBoxLayout *>("reconstructionResultsLayout");
+        auto *singleExposure = window.findChild<QSpinBox *>("parameterSingleExposureSpin");
+        auto *multiExposure = window.findChild<QSpinBox *>("parameterMultiExposureSpin");
+        auto *triggerSourceSetting = window.findChild<QComboBox *>("parameterTriggerSourceCombo");
+        auto *ledCurrentSetting = window.findChild<QSpinBox *>("parameterLedCurrentSpin");
+        auto *panSpeedSetting = window.findChild<QSpinBox *>("parameterPanSpeedSpin");
+        auto *panDurationSetting = window.findChild<QSpinBox *>("parameterPanDurationSpin");
+        auto *tiltOffsetSetting = window.findChild<QSpinBox *>("parameterArmTiltOffsetSpin");
+        auto *singleDepthMin = window.findChild<QDoubleSpinBox *>("parameterSingleDepthMinSpin");
+        auto *singleDepthMax = window.findChild<QDoubleSpinBox *>("parameterSingleDepthMaxSpin");
+        auto *writeSingleExposure = window.findChild<QPushButton *>("writeSingleExposureButton");
+        auto *writeMultiExposure = window.findChild<QPushButton *>("writeMultiExposureButton");
+        auto *writeTriggerSource = window.findChild<QPushButton *>("writeTriggerSourceButton");
+        auto *writeLedCurrent = window.findChild<QPushButton *>("writeLedCurrentButton");
+        auto *writeServo = window.findChild<QPushButton *>("writeServoParametersButton");
+        auto *writeReconstruction = window.findChild<QPushButton *>("writeReconstructionParametersButton");
+        auto *writeIcp = window.findChild<QPushButton *>("writeIcpParametersButton");
+        auto *cameraWriteStatus = window.findChild<QLabel *>("cameraWriteStatus");
+        auto *projectorWriteStatus = window.findChild<QLabel *>("projectorWriteStatus");
+        auto *servoWriteStatus = window.findChild<QLabel *>("servoWriteStatus");
+        auto *reconstructionWriteStatus = window.findChild<QLabel *>("reconstructionWriteStatus");
+        auto *icpWriteStatus = window.findChild<QLabel *>("icpWriteStatus");
+        check(pages && pages->count() == 3 && pages->tabText(2) == QStringLiteral("参数配置"),
+              "parameter configuration is a separate third page");
+        check(resultsLayout && resultsLayout->stretch(1) > resultsLayout->stretch(0),
+              "group status area expands into the freed reconstruction-parameter space");
+        bool duplicateReconstructionParameters = false;
+        for (auto *group : window.findChildren<QGroupBox *>())
+            duplicateReconstructionParameters |= group->title() == QStringLiteral("重建与融合参数");
+        check(!duplicateReconstructionParameters, "reconstruction page no longer duplicates parameter settings");
+        check(singleExposure && singleExposure->value() == 80000 && multiExposure && multiExposure->value() == 80000 &&
+                  singleExposure->minimum() == 1 && singleExposure->maximum() == 1000000 &&
+                  multiExposure->minimum() == 1 && multiExposure->maximum() == 1000000,
+              "single- and multi-view exposure defaults and writable ranges");
+        check(triggerSourceSetting && triggerSourceSetting->currentText() == QStringLiteral("Line 3") &&
+                  triggerSourceSetting->count() == 3,
+              "trigger source defaults and choices");
+        check(ledCurrentSetting && ledCurrentSetting->minimum() == 305 && ledCurrentSetting->maximum() == 2500 &&
+                  panSpeedSetting && panSpeedSetting->value() == 75 && panDurationSetting &&
+                  panDurationSetting->value() == 400 && tiltOffsetSetting && tiltOffsetSetting->value() == 15 &&
+                  singleDepthMin && singleDepthMax,
+              "projector, servo, and reconstruction defaults");
+        check(writeSingleExposure && writeMultiExposure && writeTriggerSource && writeLedCurrent && writeServo &&
+                  writeReconstruction && writeIcp && cameraWriteStatus && projectorWriteStatus && servoWriteStatus &&
+                  reconstructionWriteStatus && icpWriteStatus,
+              "each parameter section has a write action and feedback");
+        // Disconnected hardware writes save the requested setting and explain
+        // that it will take effect on the next device/task connection.
+        singleExposure->setValue(72000);
+        writeSingleExposure->click();
+
+        check(cameraWriteStatus->text().contains(QStringLiteral("配置已写入")) &&
+                  window.findChild<QLabel *>("singleExposureCurrentLabel")->text().contains(QStringLiteral("72000 μs")),
+              "single-view exposure write shows current value and disconnected-device result");
+        multiExposure->setValue(90000);
+        writeMultiExposure->click();
+        check(window.findChild<QLabel *>("multiExposureCurrentLabel")->text().contains(QStringLiteral("90000 μs")),
+              "multi-view exposure has its own persistent value");
+        triggerSourceSetting->setCurrentIndex(2);
+        writeTriggerSource->click();
+        check(cameraWriteStatus->text().contains(QStringLiteral("配置已写入")) &&
+                  window.findChild<QLabel *>("triggerSourceCurrentLabel")->text().contains(QStringLiteral("Line 4")),
+              "trigger source write feedback");
+        ledCurrentSetting->setValue(450);
+        writeLedCurrent->click();
+        check(projectorWriteStatus->text().contains(QStringLiteral("配置已写入")) &&
+                  window.findChild<QLabel *>("ledCurrentCurrentLabel")->text().contains(QStringLiteral("450 mA")),
+              "LED current write feedback while disconnected");
+        panSpeedSetting->setValue(0);
+        writeServo->click();
+        check(servoWriteStatus->text().contains(QStringLiteral("不能为 0")),
+              "zero PAN speed is rejected with a reason");
+        panSpeedSetting->setValue(80);
+        writeServo->click();
+        check(servoWriteStatus->text().contains(QStringLiteral("写入成功")),
+              "servo parameters save without moving the hardware");
+        singleDepthMin->setValue(singleDepthMax->value());
+        writeReconstruction->click();
+        check(reconstructionWriteStatus->text().contains(QStringLiteral("下限")),
+              "invalid depth range is rejected with a reason");
+        singleDepthMin->setValue(220.0);
+        writeReconstruction->click();
+        writeIcp->click();
+        check(reconstructionWriteStatus->text().contains(QStringLiteral("写入成功")) &&
+                  icpWriteStatus->text().contains(QStringLiteral("写入成功")),
+              "reconstruction and ICP parameters report successful writes");
+        QSettings savedSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("3D Rotate Reconstruction"),
+                                QStringLiteral("Scanner GUI"));
+        savedSettings.sync();
+        check(savedSettings.value(QStringLiteral("controls/parameterSingleExposureSpin")).toInt() == 72000 &&
+                  savedSettings.value(QStringLiteral("controls/parameterMultiExposureSpin")).toInt() == 90000 &&
+                  savedSettings.value(QStringLiteral("controls/parameterLedCurrentSpin")).toInt() == 450,
+              "parameter writes persist independently in user settings");
+        auto *source = window.findChild<QComboBox *>("cameraTriggerSourceCombo");
+        auto *mode = window.findChild<QComboBox *>("cameraTriggerModeCombo");
+        auto *trigger = window.findChild<QPushButton *>("softwareTriggerButton");
+        auto *ledEntry = window.findChild<QPushButton *>("ledCurrentDialogButton");
+        auto *retainCaptureImages = window.findChild<QCheckBox *>("retainCaptureImagesCheck");
+        auto *exportGroup = window.findChild<QGroupBox *>("artifactSettingsGroup");
+        auto *exportLayout = exportGroup ? qobject_cast<QGridLayout *>(exportGroup->layout()) : nullptr;
+        auto *saveMultiImages = window.findChild<QCheckBox *>("saveOriginalImagesCheck");
+        auto *saveMultiMaps = window.findChild<QCheckBox *>("saveDepthMapsCheck");
+        auto *saveMultiClouds = window.findChild<QCheckBox *>("saveLocalPointCloudsCheck");
+        auto *saveMultiDiagnostics = window.findChild<QCheckBox *>("saveRegistrationDiagnosticsCheck");
+        auto *backend = window.findChild<HardwareBackend *>();
+        check(source && mode && trigger && ledEntry && retainCaptureImages && exportLayout && saveMultiImages &&
+                  saveMultiMaps && saveMultiClouds && saveMultiDiagnostics && backend,
+              "hardware controls and data export configuration exist");
+        check(retainCaptureImages->isChecked(), "one-click capture retains source images by default");
+        check(retainCaptureImages->text() == QStringLiteral("保留单视角采集原图") &&
+                  saveMultiImages->text() == QStringLiteral("保存多视角原始图像") &&
+                  saveMultiMaps->text() == QStringLiteral("保存多视角相位、深度和有效掩膜") &&
+                  saveMultiClouds->text() == QStringLiteral("保存多视角后处理点云") &&
+                  saveMultiDiagnostics->text() == QStringLiteral("保存多视角配准诊断与变换"),
+              "data export options use distinct single-view and multi-view labels");
+        check(
+            exportLayout->itemAtPosition(0, 0) && exportLayout->itemAtPosition(0, 0)->widget() == retainCaptureImages &&
+                exportLayout->itemAtPosition(1, 0) && exportLayout->itemAtPosition(1, 0)->widget() == saveMultiImages &&
+                exportLayout->itemAtPosition(1, 1) && exportLayout->itemAtPosition(1, 1)->widget() == saveMultiMaps &&
+                exportLayout->itemAtPosition(2, 0) && exportLayout->itemAtPosition(2, 0)->widget() == saveMultiClouds &&
+                exportLayout->itemAtPosition(2, 1) &&
+                exportLayout->itemAtPosition(2, 1)->widget() == saveMultiDiagnostics,
+            "data export configuration uses the requested 3x2 layout");
+        check(window.findChild<QLabel *>("saveImagesNote") == nullptr, "disk usage note has been removed");
+        check(!trigger->isEnabled(), "trigger unavailable without a camera");
+        check(!ledEntry->isEnabled(), "LED current dialog unavailable without projector connection");
+        source->setCurrentIndex(0);
+        mode->setCurrentIndex(0);
+        source->setCurrentText(QStringLiteral("Software"));
+        check(mode->currentIndex() == 1, "selecting Software enables trigger mode");
+        check(!trigger->isEnabled(),
+              "software selection must not bypass camera connection"); // Inject SDK readback/state signals only; never
+                                                                       // click a hardware button or
+        // process an actual connect request. This tests the UI's acceptance gating.
+        CameraConfiguration actual;
+        actual.triggerEnabled = true;
+        actual.triggerSource = QStringLiteral("Software");
+        actual.triggerDelayWritable = true;
+        actual.triggerDelayMaxUs = 1000;
+        emit backend->cameraSettings(actual);
+        emit backend->cameraState(true, false, false);
+        check(trigger->isEnabled(), "software trigger available after connected readback");
+        check(window.findChild<QLabel *>("singleExposureCurrentLabel")->text().contains(QStringLiteral("10000 μs")) &&
+                  window.findChild<QLabel *>("multiExposureCurrentLabel")->text().contains(QStringLiteral("90000 μs")),
+              "device exposure readback updates only its matching view-mode value");
+        auto *delay = window.findChild<QSpinBox *>("triggerDelaySpin");
+        check(delay && delay->maximum() == 1000 && delay->isEnabled(), "delay range uses camera capability");
+        actual.triggerDelayWritable = false;
+        emit backend->cameraSettings(actual);
+        emit backend->cameraState(true, false, false);
+        check(!delay->isEnabled(), "read-only delay is disabled");
+        emit backend->cameraBusy(true);
+        check(!trigger->isEnabled(), "trigger unavailable while configuring");
+        emit backend->cameraBusy(false);
+        check(trigger->isEnabled(), "trigger restored after configuration");
+        actual.triggerEnabled = false;
+        emit backend->cameraSettings(actual);
+        emit backend->cameraState(true, false, false);
+        check(!trigger->isEnabled(), "explicit TriggerMode Off is respected");
+        actual.triggerEnabled = true;
+        actual.triggerSource = QStringLiteral("Line1");
+        emit backend->cameraSettings(actual);
+        emit backend->cameraState(true, false, false);
+        check(!trigger->isEnabled(), "hardware trigger source cannot send software trigger");
+        emit backend->cameraState(false, false, false);
+        emit backend->projectorState(true, false);
+        emit backend->projectorProjectionState(false);
+        auto *ledDialog = window.findChild<LedCurrentDialog *>();
+        check(ledEntry->isEnabled() && ledDialog, "LED current dialog opens for a connected projector");
+        ledEntry->click();
+        app.processEvents();
+        check(ledDialog->isVisible(), "LED current dialog is shown");
+        auto *readCurrent = ledDialog->findChild<QPushButton *>("readCurrentButton");
+        auto *redCurrent = ledDialog->findChild<QSpinBox *>("redCurrentSpin");
+        auto *greenCurrent = ledDialog->findChild<QSpinBox *>("greenCurrentSpin");
+        auto *blueCurrent = ledDialog->findChild<QSpinBox *>("blueCurrentSpin");
+        auto *redReadback = ledDialog->findChild<QLabel *>("redReadbackLabel");
+        auto *greenReadback = ledDialog->findChild<QLabel *>("greenReadbackLabel");
+        auto *redSet = ledDialog->findChild<QPushButton *>("redSetButton");
+        auto *greenSet = ledDialog->findChild<QPushButton *>("greenSetButton");
+        check(readCurrent && redCurrent && greenCurrent && blueCurrent && redReadback && greenReadback && redSet &&
+                  greenSet,
+              "RGB LED read and per-channel write controls exist");
+        check(redCurrent->minimum() == 305 && greenCurrent->minimum() == 305 && blueCurrent->minimum() == 305 &&
+                  redCurrent->maximum() == 2500 && greenCurrent->maximum() == 2500 && blueCurrent->maximum() == 2500,
+              "RGB LED targets enforce the 305 mA hardware minimum");
+        auto *description = ledDialog->findChild<QLabel *>("descriptionLabel");
+        check(description && description->text().contains(QStringLiteral("305")),
+              "RGB LED dialog explains the minimum effective current");
+        check(readCurrent->isEnabled() && !redSet->isEnabled(), "reading is available before channel write controls");
+        emit backend->projectorLedCurrentReadback(true, 999, 1250, 750, QStringLiteral("readback test"));
+        app.processEvents();
+        check(redCurrent->isEnabled() && redCurrent->value() == 999 && greenCurrent->value() == 999 &&
+                  greenReadback->text() == QStringLiteral("1250 mA"),
+              "RGB readback is separate from independently editable target values");
+        emit backend->projectorLedCurrentWriteback(false, true, 2, 305, 305, 305, 305,
+                                                   QStringLiteral("最低有效电流为 305 mA；保留连接。"));
+        app.processEvents();
+        check(redReadback->text() == QStringLiteral("305 mA") && greenReadback->text() == QStringLiteral("305 mA") &&
+                  ledEntry->isEnabled(),
+              "failed current verification displays actual values without dropping projector state");
+        emit backend->projectorProjectionState(true);
+        app.processEvents();
+        check(readCurrent->isEnabled() && !redSet->isEnabled() && !greenSet->isEnabled(),
+              "channel writes are disabled while projection is active");
+        emit backend->projectorProjectionState(false);
+        ledDialog->hide();
+        if (argc >= 3 && QString::fromLocal8Bit(argv[1]) == QStringLiteral("--screenshot")) {
+            const int width = argc >= 5 ? QString::fromLocal8Bit(argv[4]).toInt() : 1360;
+            const int height = argc >= 6 ? QString::fromLocal8Bit(argv[5]).toInt() : 900;
+            window.resize(width, height);
+            if (argc >= 4) {
+                const auto style = window.styleSheet().replace(
+                    QStringLiteral("font-size: 13px;"),
+                    QStringLiteral("font-size: %1px;").arg(QString::fromLocal8Bit(argv[3])));
+                window.setStyleSheet(style);
+            }
+            window.show();
+            app.processEvents();
+            auto *captureGroup = window.findChild<QGroupBox *>("captureGroup");
+            auto *capturePath = window.findChild<QLineEdit *>("captureGroupOutputEdit");
+            auto *captureAction = window.findChild<QPushButton *>("captureGroupButton");
+            auto *serialConfig = window.findChild<QGroupBox *>("serialConfigGroup");
+            auto *serialConnect = window.findChild<QPushButton *>("connectStageButton");
+            auto *scanPlan = window.findChild<QGroupBox *>("scanPlanSettingsGroup");
+            auto *demoAction = window.findChild<QPushButton *>("demoScanButton");
+            auto *captureBrowse = window.findChild<QPushButton *>("browseCaptureGroupOutputButton");
+            auto *serialPort = window.findChild<QComboBox *>("serialPortCombo");
+            auto *serialParity = window.findChild<QComboBox *>("serialParityCombo");
+            auto *scanTilt = window.findChild<QSpinBox *>("armTiltOffsetSpin");
+            auto *scanSummary = window.findChild<QLabel *>("scanScheduleLabel");
+            check(captureGroup && capturePath && captureAction && captureBrowse && serialConfig && serialConnect &&
+                      serialPort && serialParity && scanPlan && scanTilt && scanSummary && demoAction,
+                  "layout controls exist");
+            check(window.grab().save(QString::fromLocal8Bit(argv[2])), "layout screenshot");
+            check(captureGroup->rect().contains(captureAction->geometry()),
+                  "single-group action stays inside its card");
+            check(!capturePath->geometry().intersects(captureBrowse->geometry()),
+                  "single-group path and browse button do not overlap");
+            check(!capturePath->geometry().intersects(captureAction->geometry()),
+                  "single-group path and action do not overlap");
+            check(serialConfig->rect().contains(serialConnect->geometry()),
+                  "serial connect button stays inside its panel");
+            check(serialPort->geometry().bottom() < serialConnect->geometry().top(),
+                  "serial rows do not collide with the connect button");
+            check(serialParity->geometry().bottom() < serialConnect->geometry().top(),
+                  "serial parity row stays above the connect button");
+            check(scanPlan->rect().contains(demoAction->geometry()), "scan-plan actions stay inside their panel");
+            check(scanTilt->geometry().bottom() < scanSummary->geometry().top(),
+                  "scan summary stays below the tilt control");
+            check(scanSummary->geometry().bottom() < demoAction->geometry().top(),
+                  "demo action stays below the scan summary");
+        }
+        if (argc >= 3 && QString::fromLocal8Bit(argv[1]) == QStringLiteral("--led-dialog-screenshot")) {
+            emit backend->projectorState(true, false);
+            emit backend->projectorProjectionState(false);
+            app.processEvents();
+            ledEntry->click();
+            app.processEvents();
+            emit backend->projectorLedCurrentReadback(true, 999, 1250, 750, QStringLiteral("RGB 电流读取完成"));
+            app.processEvents();
+            check(ledDialog->grab().save(QString::fromLocal8Bit(argv[2])), "LED current dialog screenshot");
+        }
+        backend->shutdown();
+        return 0;
+    } catch (const std::exception &error) {
+        std::cerr << error.what() << std::endl;
+        return 1;
+    }
+}

@@ -8,6 +8,7 @@ if(MSVC)
 endif()
 
 add_executable(static_scan main.cpp)
+target_compile_features(static_scan PRIVATE cxx_std_17)
 
 # 图像保存路径：与 CAMERACtrl 保持一致，指向 applications/image_saved
 get_filename_component(PROJECT_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/../.. ABSOLUTE)

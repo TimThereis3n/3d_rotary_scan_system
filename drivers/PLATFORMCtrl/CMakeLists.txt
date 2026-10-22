@@ -53,11 +53,11 @@ if(BUILD_SAMPLE)
     target_link_libraries(test_angles platform_core)
 
     # Timed continuous-rotation example
-    add_executable(rotate_one_second Sample/rotate_one_second.cpp)
-    target_link_libraries(rotate_one_second platform_core)
+    add_executable(rotate_once Sample/rotate_once.cpp)
+    target_link_libraries(rotate_once platform_core)
 
     if(WIN32)
-        set_target_properties(runPlatform test_angles rotate_one_second PROPERTIES
+        set_target_properties(runPlatform test_angles rotate_once PROPERTIES
             RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
         )
     endif()

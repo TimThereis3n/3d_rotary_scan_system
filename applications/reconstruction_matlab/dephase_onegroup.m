@@ -3,8 +3,16 @@ clc;
 
 %% ==================== 1. 路径与参数 ====================
 scriptDir = fileparts(mfilename('fullpath'));
-% inputDir = fullfile(scriptDir, '../image_saved/object/ball/ball2');
+
+%默认目录
 inputDir = fullfile(scriptDir, '../image_saved/group_1');
+
+%物体目录
+% inputDir = fullfile(scriptDir, '../image_saved/static_objects/board/board1');
+
+%旋转台
+% inputDir = fullfile(scriptDir, '../image_saved/rotary_scan/group_018');
+
 outputDir = fullfile(scriptDir, 'onegroup_depth_result');
 showDiagnostics = true;
 
@@ -16,16 +24,16 @@ nGray = 6;
 
 % 四步相移调制幅值阈值
 % 图像为8位灰度时，建议初始取5~15
-minModulation = 3; % 设为0仅用于诊断，非零噪声也可能通过
+minModulation = 8; % 设为0仅用于诊断，非零噪声也可能通过
 
 % 黑白参考图的最小对比度
 % contrast = white - black
-minContrast = 12;
+minContrast = 20;
 
 % 格雷码可靠性阈值
 % abs(GC - GC_inv)/2 > grayConfidence * contrast
 % 使用差值的一半，保持与旧版中点阈值裕量相同的量纲和理想尺度
-grayConfidence = 0.03;
+grayConfidence = 0.05;
 
 % 只恢复单个不可靠码位的两个候选均给出相同周期的像素。
 recoverGrayBoundary = true;

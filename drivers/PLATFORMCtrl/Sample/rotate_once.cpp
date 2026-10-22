@@ -19,9 +19,23 @@
 namespace {
 
 constexpr char kSerialPort[] = "COM3";
-constexpr int kPanSpeed = 50;
 constexpr int kTiltPwm = TILT_HOME_PWM;
-constexpr int kWaitMs = 250;
+
+// constexpr int kPanSpeed = -100;
+// constexpr int kWaitMs = 3000;
+
+constexpr int kPanSpeed = 50;
+constexpr int kWaitMs = 240;
+
+//-100 3000 反向转370°左右
+//50 240 正向转10°左右
+
+//75 360 正向大概每次40°    9/T
+
+//75 400 正向大概每次45°    8/T
+
+//75 540 正向大概每次60°    6/T
+//-75 640 反向大概每次60°
 
 } // namespace
 

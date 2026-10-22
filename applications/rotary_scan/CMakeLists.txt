@@ -1,22 +1,29 @@
 cmake_minimum_required(VERSION 3.10)
+
 project(rotary_scan)
 
-# 工程内源码含 UTF-8 中文，MSVC 默认按本地代码页(936/GBK)解析会破坏字符串字面量
-# （报 C2001/C2143/C2065 等）并产生 C4819 警告；独立构建时同样需要 /utf-8。
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
 if(MSVC)
     add_compile_options(/utf-8)
 endif()
 
 add_executable(rotary_scan main.cpp)
 
-# 图像保存路径：与 CAMERACtrl 保持一致，指向 applications/image_saved
+# 图像保存目录
 get_filename_component(PROJECT_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/../.. ABSOLUTE)
+if(WIN32)
+    # Process launcher only; reconstruction algorithms remain portable.
+    add_executable(online_scan online_scan.cpp)
+    target_compile_definitions(online_scan PRIVATE ONLINE_PROJECT_ROOT="${PROJECT_ROOT}")
+endif()
 target_compile_definitions(rotary_scan PRIVATE
     IMAGE_SAVED_PATH="${PROJECT_ROOT}/applications/image_saved"
 )
 
 # 依赖的驱动库目标由各驱动 CMakeLists 定义。根 CMakeLists 整仓构建时这些目标已存在，
-# 直接复用；独立构建本工程时则自动引入对应驱动子目录，否则链接期会报 LNK1181 找不到 lib。
+# 直接复用；独立构建本工程时则自动引入对应驱动子目录
 if(NOT TARGET dlp_core)
     set(BUILD_SAMPLE OFF CACHE BOOL "Disable driver samples when building as dependency" FORCE)
     add_subdirectory(${PROJECT_ROOT}/drivers/DLP3010Ctrl ${CMAKE_CURRENT_BINARY_DIR}/drivers/DLP3010Ctrl)

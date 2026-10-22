@@ -14,6 +14,7 @@
 #include <stdio.h>
 #include <stdint.h>
 #include <stdbool.h>
+#include <cmath>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -58,7 +59,15 @@ void SetLedCurrentMilliAmps(float redMa, float greenMa, float blueMa)
            s_RedLedMa, s_GreenLedMa, s_BlueLedMa);
 }
 
-static uint16_t LedMilliampsToIdac(float milliamps)
+float LedCurrentIdacToMilliAmps(uint16_t idac)
+{
+    if (idac == 0) return 0.0f;
+    if (idac > 1023) idac = 1023;
+    const float maxMilliamps = 150.0f / LED_RLIM_OHMS;
+    return ((float)(idac + 1) / 1024.0f) * maxMilliamps;
+}
+
+uint16_t LedCurrentMilliAmpsToIdac(float milliamps)
 {
     const float maxMilliamps = 150.0f / LED_RLIM_OHMS;
     if (milliamps <= 0.0f) return 0;
@@ -71,15 +80,66 @@ static uint16_t LedMilliampsToIdac(float milliamps)
 
 static void WriteTargetLedCurrents(void)
 {
-    const uint16_t red = LedMilliampsToIdac(s_RedLedMa);
-    const uint16_t green = LedMilliampsToIdac(s_GreenLedMa);
-    const uint16_t blue = LedMilliampsToIdac(s_BlueLedMa);
+    const uint16_t red = LedCurrentMilliAmpsToIdac(s_RedLedMa);
+    const uint16_t green = LedCurrentMilliAmpsToIdac(s_GreenLedMa);
+    const uint16_t blue = LedCurrentMilliAmpsToIdac(s_BlueLedMa);
     printf("[LED] Target=%g/%g/%g mA -> IDAC=%u/%u/%u (Rlim=%g ohm)\n",
            s_RedLedMa, s_GreenLedMa, s_BlueLedMa,
            (unsigned)red, (unsigned)green, (unsigned)blue, LED_RLIM_OHMS);
     /* Keep the requested current fixed; automatic CAIC can change it per image. */
     (void)DLPC34XX_WriteLedOutputControlMethod(DLPC34XX_LCM_MANUAL);
     (void)DLPC34XX_WriteRgbLedCurrent(red, green, blue);
+}
+
+uint32_t ApplyLedCurrentMilliAmps(float redMa, float greenMa, float blueMa)
+{
+    const float maxMilliamps = 150.0f / LED_RLIM_OHMS;
+    if (!std::isfinite(redMa) || !std::isfinite(greenMa) || !std::isfinite(blueMa) ||
+        redMa < 0.0f || greenMa < 0.0f || blueMa < 0.0f ||
+        redMa > maxMilliamps || greenMa > maxMilliamps || blueMa > maxMilliamps)
+        return FAIL;
+
+    const uint16_t red = LedCurrentMilliAmpsToIdac(redMa);
+    const uint16_t green = LedCurrentMilliAmpsToIdac(greenMa);
+    const uint16_t blue = LedCurrentMilliAmpsToIdac(blueMa);
+    uint32_t status = DLPC34XX_WriteLedOutputControlMethod(DLPC34XX_LCM_MANUAL);
+    if (status != SUCCESS) return status;
+    status = DLPC34XX_WriteRgbLedCurrent(red, green, blue);
+    if (status != SUCCESS) return status;
+
+    // Keep the applied values for PreparePatternProjection/PlayOnce later.
+    s_RedLedMa = redMa;
+    s_GreenLedMa = greenMa;
+    s_BlueLedMa = blueMa;
+    return SUCCESS;
+}
+
+uint32_t ApplyLedCurrentChannelMilliAmps(uint8_t channel, float currentMa)
+{
+    if (channel > 2 || !std::isfinite(currentMa) || currentMa < 0.0f ||
+        currentMa > 150.0f / LED_RLIM_OHMS)
+        return FAIL;
+
+    // A channel-specific UI write must preserve the other channels' actual
+    // hardware codes. The software defaults may differ from device readback.
+    uint16_t red = 0, green = 0, blue = 0;
+    uint32_t status = DLPC34XX_ReadRgbLedCurrent(&red, &green, &blue);
+    if (status != SUCCESS) return status;
+
+    const uint16_t requested = LedCurrentMilliAmpsToIdac(currentMa);
+    if (channel == 0) red = requested;
+    else if (channel == 1) green = requested;
+    else blue = requested;
+
+    status = DLPC34XX_WriteLedOutputControlMethod(DLPC34XX_LCM_MANUAL);
+    if (status != SUCCESS) return status;
+    status = DLPC34XX_WriteRgbLedCurrent(red, green, blue);
+    if (status != SUCCESS) return status;
+
+    s_RedLedMa = LedCurrentIdacToMilliAmps(red);
+    s_GreenLedMa = LedCurrentIdacToMilliAmps(green);
+    s_BlueLedMa = LedCurrentIdacToMilliAmps(blue);
+    return SUCCESS;
 }
 
 /*=============================================================================
@@ -165,6 +225,64 @@ void PrintDeviceInfo(void)
     }
 
     printf("========================================\n\n");
+}
+
+bool ConfigureDlpReadTiming(DlpReadProbeLog log, void* context)
+{
+    const unsigned oldDelay = s_ReadDelayMs;
+    const bool oldRepeatedStart = s_RepeatedStart;
+    const unsigned delays[] = {0, 0, 1, 5, 20};
+    const bool repeated[] = {false, true, false, false, false};
+    for (unsigned test = 0; test < sizeof(delays) / sizeof(delays[0]); ++test) {
+        s_ReadDelayMs = delays[test];
+        s_RepeatedStart = repeated[test];
+        char message[512];
+        snprintf(message, sizeof(message), "I2C read probe: %s, delay=%u ms",
+                 s_RepeatedStart ? "repeated-start" : "stop-start", s_ReadDelayMs);
+        if (log) log(message, context);
+        bool passed = true;
+        // Two independent command/read transactions reject stale response bytes.
+        for (unsigned attempt = 0; attempt < 2; ++attempt) {
+            DLPC34XX_ControllerDeviceId_e id = (DLPC34XX_ControllerDeviceId_e)0;
+            const uint32_t status = DLPC34XX_ReadControllerDeviceId(&id);
+            if (status != SUCCESS || id != DLPC34XX_CDI_DLPC3478) {
+                snprintf(message, sizeof(message), "ID read %u failed: status=%lu, ID=0x%02X; %s",
+                         attempt + 1, (unsigned long)status, (unsigned)id, CYPRESS_I2C_LastError());
+                if (log) log(message, context);
+                passed = false;
+                break;
+            }
+        }
+        if (passed) {
+            DLPC34XX_OperatingMode_e mode = (DLPC34XX_OperatingMode_e)0;
+            uint32_t status = DLPC34XX_ReadOperatingModeSelect(&mode);
+            if (status != SUCCESS) {
+                snprintf(message, sizeof(message), "Mode read failed: status=%lu; %s",
+                         (unsigned long)status, CYPRESS_I2C_LastError());
+                if (log) log(message, context);
+                passed = false;
+            }
+        }
+        if (passed) {
+            uint16_t red = 0, green = 0, blue = 0;
+            const uint32_t status = DLPC34XX_ReadRgbLedCurrent(&red, &green, &blue);
+            if (status != SUCCESS) {
+                snprintf(message, sizeof(message), "LED register read failed: status=%lu; %s",
+                         (unsigned long)status, CYPRESS_I2C_LastError());
+                if (log) log(message, context);
+                passed = false;
+            }
+        }
+        if (passed) {
+            if (log) log("I2C read timing verified: 2 matching IDs, mode and LED registers.", context);
+            return true; // Keep this timing for all subsequent readbacks.
+        }
+    }
+    s_ReadDelayMs = oldDelay;
+    s_RepeatedStart = oldRepeatedStart;
+    CYPRESS_I2C_SetStopBit(true);
+    if (log) log("No I2C read timing passed validation; connection refused.", context);
+    return false;
 }
 
 bool DiagnoseDlpReads(void)

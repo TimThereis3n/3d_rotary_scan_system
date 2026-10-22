@@ -1,0 +1,1856 @@
+<?xml version='1.0' encoding='utf-8'?>
+<ui version="4.0">
+ <class>MainWindow</class>
+ <widget class="QMainWindow" name="MainWindow">
+  <property name="geometry">
+   <rect>
+    <x>0</x>
+    <y>0</y>
+    <width>1500</width>
+    <height>920</height>
+   </rect>
+  </property>
+  <property name="windowTitle">
+   <string>Structured Light 3D Scanner</string>
+  </property>
+  <widget class="QWidget" name="centralwidget">
+   <layout class="QVBoxLayout" name="rootLayout">
+    <property name="spacing">
+     <number>6</number>
+    </property>
+    <property name="leftMargin">
+     <number>8</number>
+    </property>
+    <property name="topMargin">
+     <number>6</number>
+    </property>
+    <property name="rightMargin">
+     <number>8</number>
+    </property>
+    <property name="bottomMargin">
+     <number>6</number>
+    </property>
+    <item>
+     <layout class="QHBoxLayout" name="headerLayout">
+      <property name="spacing">
+       <number>8</number>
+      </property>
+      <item>
+       <widget class="QLabel" name="appIconLabel">
+        <property name="minimumSize">
+         <size>
+          <width>42</width>
+          <height>42</height>
+         </size>
+        </property>
+        <property name="maximumSize">
+         <size>
+          <width>42</width>
+          <height>42</height>
+         </size>
+        </property>
+        <property name="text">
+         <string />
+        </property>
+        <property name="alignment">
+         <set>Qt::AlignmentFlag::AlignCenter</set>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <layout class="QVBoxLayout" name="titleLayout">
+        <item>
+         <widget class="QLabel" name="titleLabel">
+          <property name="styleSheet">
+           <string>font-size: 18px; font-weight: 700; color: #1677b8;</string>
+          </property>
+          <property name="text">
+           <string>Structured Light 3D Scanner</string>
+          </property>
+         </widget>
+        </item>
+        <item>
+         <widget class="QLabel" name="subtitleLabel">
+          <property name="styleSheet">
+           <string>color: #647887;</string>
+          </property>
+          <property name="text">
+           <string>结构光三维扫描工作台</string>
+          </property>
+         </widget>
+        </item>
+       </layout>
+      </item>
+      <item>
+       <spacer name="headerSpacer">
+        <property name="orientation">
+         <enum>Qt::Orientation::Horizontal</enum>
+        </property>
+        <property name="sizeHint" stdset="0">
+         <size>
+          <width>60</width>
+          <height>20</height>
+         </size>
+        </property>
+       </spacer>
+      </item>
+      <item>
+       <widget class="QLabel" name="hardwareStatusLabel">
+        <property name="styleSheet">
+         <string>color: #526674; font-weight: 600; padding: 5px 8px; background: #eaf6fc; border: 1px solid #c7e7f7; border-radius: 6px;</string>
+        </property>
+        <property name="text">
+         <string>相机 未连接  |  投影仪 未连接  |  旋转台 未连接</string>
+        </property>
+       </widget>
+      </item>
+     </layout>
+    </item>
+    <item>
+     <widget class="QWidget" name="workbenchTab">
+      <layout class="QVBoxLayout" name="workbenchOuterLayout">
+       <property name="leftMargin">
+        <number>0</number>
+       </property>
+       <property name="topMargin">
+        <number>0</number>
+       </property>
+       <property name="rightMargin">
+        <number>0</number>
+       </property>
+       <property name="bottomMargin">
+        <number>0</number>
+       </property>
+       <item>
+        <widget class="QTabWidget" name="mainPages">
+         <property name="currentIndex">
+          <number>0</number>
+         </property>
+         <widget class="QWidget" name="hardwarePage">
+          <attribute name="title">
+           <string>硬件驱动</string>
+          </attribute>
+          <layout class="QGridLayout" name="hardwarePageLayout">
+           <property name="spacing">
+            <number>6</number>
+           </property>
+           <property name="leftMargin">
+            <number>6</number>
+           </property>
+           <property name="topMargin">
+            <number>6</number>
+           </property>
+           <property name="rightMargin">
+            <number>6</number>
+           </property>
+           <property name="bottomMargin">
+            <number>6</number>
+           </property>
+           <item row="0" column="0">
+            <widget class="QGroupBox" name="cameraGroup">
+             <property name="title">
+              <string>相机控制</string>
+             </property>
+             <layout class="QVBoxLayout" name="cameraLayout">
+              <property name="spacing">
+               <number>4</number>
+              </property>
+              <item>
+               <layout class="QHBoxLayout" name="cameraDeviceRow">
+                <property name="spacing">
+                 <number>4</number>
+                </property>
+                <item>
+                 <widget class="QLabel" name="cameraDeviceLabel">
+                  <property name="text">
+                   <string>设备</string>
+                  </property>
+                 </widget>
+                </item>
+                <item>
+                 <widget class="QComboBox" name="cameraDeviceCombo">
+                  <item>
+                   <property name="text">
+                    <string>未扫描设备</string>
+                   </property>
+                  </item>
+                 </widget>
+                </item>
+                <item>
+                 <widget class="QPushButton" name="refreshCameraButton">
+                  <property name="text">
+                   <string>刷新</string>
+                  </property>
+                 </widget>
+                </item>
+                <item>
+                 <widget class="QPushButton" name="connectCameraButton">
+                  <property name="text">
+                   <string>连接</string>
+                  </property>
+                 </widget>
+                </item>
+                <item>
+                 <widget class="QPushButton" name="disconnectCameraButton">
+                  <property name="text">
+                   <string>断开</string>
+                  </property>
+                 </widget>
+                </item>
+                <item>
+                 <widget class="QPushButton" name="liveViewButton">
+                  <property name="text">
+                   <string>实时预览</string>
+                  </property>
+                 </widget>
+                </item>
+               </layout>
+              </item>
+              <item>
+               <layout class="QGridLayout" name="cameraForm">
+                <property name="spacing">
+                 <number>4</number>
+                </property>
+                <item row="0" column="0">
+                 <widget class="QLabel" name="exposureLabel">
+                  <property name="text">
+                   <string>曝光时间</string>
+                  </property>
+                 </widget>
+                </item>
+                <item row="0" column="1">
+                 <widget class="QSpinBox" name="exposureSpin">
+                  <property name="suffix">
+                   <string> μs</string>
+                  </property>
+                  <property name="minimum">
+                   <number>1</number>
+                  </property>
+                  <property name="maximum">
+                   <number>1000000</number>
+                  </property>
+                  <property name="value">
+                   <number>10000</number>
+                  </property>
+                 </widget>
+                </item>
+                <item row="1" column="0">
+                 <widget class="QLabel" name="cameraTriggerModeLabel">
+                  <property name="text">
+                   <string>触发模式</string>
+                  </property>
+                 </widget>
+                </item>
+                <item row="1" column="1">
+                 <widget class="QComboBox" name="cameraTriggerModeCombo">
+                  <item>
+                   <property name="text">
+                    <string>触发关闭</string>
+                   </property>
+                  </item>
+                  <item>
+                   <property name="text">
+                    <string>触发开启</string>
+                   </property>
+                  </item>
+                 </widget>
+                </item>
+                <item row="2" column="0">
+                 <widget class="QLabel" name="cameraTriggerSourceLabel">
+                  <property name="text">
+                   <string>触发源</string>
+                  </property>
+                 </widget>
+                </item>
+                <item row="2" column="1">
+                 <widget class="QComboBox" name="cameraTriggerSourceCombo">
+                  <item>
+                   <property name="text">
+                    <string>Line 1</string>
+                   </property>
+                  </item>
+                  <item>
+                   <property name="text">
+                    <string>Line 3</string>
+                   </property>
+                  </item>
+                  <item>
+                   <property name="text">
+                    <string>Line 4</string>
+                   </property>
+                  </item>
+                  <item>
+                   <property name="text">
+                    <string>Software</string>
+                   </property>
+                  </item>
+                 </widget>
+                </item>
+                <item row="3" column="0">
+                 <widget class="QLabel" name="cameraTriggerEdgeLabel">
+                  <property name="text">
+                   <string>触发边沿</string>
+                  </property>
+                 </widget>
+                </item>
+                <item row="3" column="1">
+                 <widget class="QComboBox" name="cameraTriggerEdgeCombo">
+                  <item>
+                   <property name="text">
+                    <string>上升沿</string>
+                   </property>
+                  </item>
+                  <item>
+                   <property name="text">
+                    <string>下降沿</string>
+                   </property>
+                  </item>
+                 </widget>
+                </item>
+                <item row="4" column="0">
+                 <widget class="QLabel" name="triggerDelayLabel">
+                  <property name="text">
+                   <string>触发延时</string>
+                  </property>
+                 </widget>
+                </item>
+                <item row="4" column="1">
+                 <widget class="QSpinBox" name="triggerDelaySpin">
+                  <property name="suffix">
+                   <string> μs</string>
+                  </property>
+                  <property name="maximum">
+                   <number>10000000</number>
+                  </property>
+                 </widget>
+                </item>
+                <item row="0" column="2">
+                 <widget class="QPushButton" name="captureImageButton">
+                  <property name="text">
+                   <string>单帧采集…</string>
+                  </property>
+                 </widget>
+                </item>
+                <item row="4" column="2">
+                 <widget class="QPushButton" name="softwareTriggerButton">
+                  <property name="text">
+                   <string>软件触发</string>
+                  </property>
+                 </widget>
+                </item>
+               </layout>
+              </item>
+             </layout>
+            </widget>
+           </item>
+           <item row="0" column="1">
+            <widget class="QGroupBox" name="projectorGroup">
+             <property name="title">
+              <string>投影仪控制</string>
+             </property>
+             <layout class="QVBoxLayout" name="projectorLayout">
+              <item>
+               <layout class="QFormLayout" name="projectorDeviceForm">
+                <item row="0" column="0">
+                 <widget class="QLabel" name="projectorDeviceLabel">
+                  <property name="text">
+                   <string>设备</string>
+                  </property>
+                 </widget>
+                </item>
+                <item row="0" column="1">
+                 <widget class="QComboBox" name="projectorDeviceCombo">
+                  <item>
+                   <property name="text">
+                    <string>默认投影仪</string>
+                   </property>
+                  </item>
+                 </widget>
+                </item>
+               </layout>
+              </item>
+              <item>
+               <layout class="QHBoxLayout" name="projectorConnectLayout">
+                <item>
+                 <widget class="QPushButton" name="connectProjectorButton">
+                  <property name="text">
+                   <string>连接</string>
+                  </property>
+                 </widget>
+                </item>
+                <item>
+                 <widget class="QPushButton" name="disconnectProjectorButton">
+                  <property name="text">
+                   <string>断开</string>
+                  </property>
+                 </widget>
+                </item>
+               </layout>
+              </item>
+              <item>
+               <widget class="QCheckBox" name="projectorTriggerOut2Check">
+                <property name="text">
+                 <string>Trigger Out 2 输出使能</string>
+                </property>
+               </widget>
+              </item>
+              <item>
+               <layout class="QGridLayout" name="projectorActionsGrid">
+                <item row="0" column="0">
+                 <widget class="QPushButton" name="projectOnceButton">
+                  <property name="text"><string>单次投影</string></property>
+                 </widget>
+                </item>
+                <item row="0" column="1">
+                 <widget class="QPushButton" name="projectStartButton">
+                  <property name="text"><string>连续投影</string></property>
+                 </widget>
+                </item>
+                <item row="1" column="0">
+                 <widget class="QPushButton" name="projectStopButton">
+                  <property name="text"><string>停止投影</string></property>
+                 </widget>
+                </item>
+                <item row="1" column="1">
+                 <widget class="QPushButton" name="ledCurrentDialogButton">
+                  <property name="text"><string>LED 电流</string></property>
+                  <property name="toolTip"><string>读取 RGB 电流，并分别设置红、绿、蓝通道。</string></property>
+                 </widget>
+                </item>
+               </layout>
+              </item>
+             </layout>
+            </widget>
+           </item>
+           <item row="0" column="2">
+            <widget class="QGroupBox" name="cameraPreviewGroup">
+             <property name="title">
+              <string>相机画面预览</string>
+             </property>
+             <layout class="QVBoxLayout" name="cameraPreviewLayout">
+              <item>
+               <widget class="QWidget" name="cameraPreviewViewport">
+                <property name="minimumSize">
+                 <size>
+                  <width>220</width>
+                  <height>160</height>
+                 </size>
+                </property>
+                <widget class="QLabel" name="cameraPreviewLabel">
+                 <property name="styleSheet">
+                  <string>background: #edf6fb; color: #6c8290; border: 1px solid #c8e3f2; border-radius: 4px;</string>
+                 </property>
+                 <property name="text">
+                  <string>连接相机后显示实时画面</string>
+                 </property>
+                 <property name="alignment">
+                  <set>Qt::AlignmentFlag::AlignCenter</set>
+                 </property>
+                 <property name="wordWrap">
+                  <bool>true</bool>
+                 </property>
+                </widget>
+               </widget>
+              </item>
+             </layout>
+            </widget>
+           </item>
+           <item row="1" column="0" colspan="2">
+            <widget class="QGroupBox" name="stageGroup">
+             <layout class="QGridLayout" name="stageLayout" columnstretch="2,1">
+              <property name="spacing">
+               <number>6</number>
+              </property>
+              <item row="0" column="0">
+               <widget class="QGroupBox" name="serialReceiveGroup">
+                <layout class="QVBoxLayout" name="serialReceiveLayout">
+                 <property name="spacing">
+                  <number>4</number>
+                 </property>
+                 <item>
+                  <widget class="QPlainTextEdit" name="serialReceiveOutput">
+                   <property name="readOnly">
+                    <bool>true</bool>
+                   </property>
+                   <property name="maximumBlockCount">
+                    <number>1000</number>
+                   </property>
+                   <property name="placeholderText">
+                    <string>等待串口数据</string>
+                   </property>
+                   <property name="minimumSize">
+                    <size>
+                     <width>0</width>
+                     <height>60</height>
+                    </size>
+                   </property>
+                  </widget>
+                 </item>
+                 <item alignment="Qt::AlignRight">
+                  <widget class="QPushButton" name="clearSerialReceiveButton">
+                   <property name="text">
+                    <string>清空接收</string>
+                   </property>
+                  </widget>
+                 </item>
+                </layout>
+                <property name="title">
+                 <string>接收区</string>
+                </property>
+               </widget>
+              </item>
+              <item row="0" column="1">
+               <widget class="QGroupBox" name="serialConfigGroup">
+                <property name="title">
+                 <string>串口配置</string>
+                </property>
+                <layout class="QGridLayout" name="serialConfigLayout">
+                 <property name="spacing">
+                  <number>4</number>
+                 </property>
+                 <item row="0" column="0">
+                  <widget class="QLabel" name="serialPortLabel">
+                   <property name="text">
+                    <string>串口</string>
+                   </property>
+                  </widget>
+                 </item>
+                 <item row="0" column="1">
+                  <widget class="QComboBox" name="serialPortCombo">
+                   <item>
+                    <property name="text">
+                     <string>COM3</string>
+                    </property>
+                   </item>
+                  </widget>
+                 </item>
+                 <item row="0" column="2">
+                  <widget class="QPushButton" name="refreshPortsButton">
+                   <property name="text">
+                    <string>刷新</string>
+                   </property>
+                  </widget>
+                 </item>
+                 <item row="1" column="0">
+                  <widget class="QLabel" name="serialBaudLabel">
+                   <property name="text">
+                    <string>波特率</string>
+                   </property>
+                  </widget>
+                 </item>
+                 <item row="1" column="1" colspan="2">
+                  <widget class="QComboBox" name="serialBaudCombo">
+                   <property name="currentIndex">
+                    <number>4</number>
+                   </property>
+                   <item>
+                    <property name="text">
+                     <string>9600</string>
+                    </property>
+                   </item>
+                   <item>
+                    <property name="text">
+                     <string>19200</string>
+                    </property>
+                   </item>
+                   <item>
+                    <property name="text">
+                     <string>38400</string>
+                    </property>
+                   </item>
+                   <item>
+                    <property name="text">
+                     <string>57600</string>
+                    </property>
+                   </item>
+                   <item>
+                    <property name="text">
+                     <string>115200</string>
+                    </property>
+                   </item>
+                  </widget>
+                 </item>
+                 <item row="2" column="0">
+                  <widget class="QLabel" name="serialDataBitsComboLabel">
+                   <property name="text">
+                    <string>数据位</string>
+                   </property>
+                  </widget>
+                 </item>
+                 <item row="2" column="1" colspan="2">
+                  <widget class="QComboBox" name="serialDataBitsCombo">
+                   <property name="currentIndex">
+                    <number>3</number>
+                   </property>
+                   <item>
+                    <property name="text">
+                     <string>5</string>
+                    </property>
+                   </item>
+                   <item>
+                    <property name="text">
+                     <string>6</string>
+                    </property>
+                   </item>
+                   <item>
+                    <property name="text">
+                     <string>7</string>
+                    </property>
+                   </item>
+                   <item>
+                    <property name="text">
+                     <string>8</string>
+                    </property>
+                   </item>
+                  </widget>
+                 </item>
+                 <item row="3" column="0">
+                  <widget class="QLabel" name="serialStopBitsComboLabel">
+                   <property name="text">
+                    <string>停止位</string>
+                   </property>
+                  </widget>
+                 </item>
+                 <item row="3" column="1" colspan="2">
+                  <widget class="QComboBox" name="serialStopBitsCombo">
+                   <property name="currentIndex">
+                    <number>0</number>
+                   </property>
+                   <item>
+                    <property name="text">
+                     <string>1</string>
+                    </property>
+                   </item>
+                   <item>
+                    <property name="text">
+                     <string>1.5</string>
+                    </property>
+                   </item>
+                   <item>
+                    <property name="text">
+                     <string>2</string>
+                    </property>
+                   </item>
+                  </widget>
+                 </item>
+                 <item row="4" column="0">
+                  <widget class="QLabel" name="serialParityComboLabel">
+                   <property name="text">
+                    <string>校验位</string>
+                   </property>
+                  </widget>
+                 </item>
+                 <item row="4" column="1" colspan="2">
+                  <widget class="QComboBox" name="serialParityCombo">
+                   <property name="currentIndex">
+                    <number>0</number>
+                   </property>
+                   <item>
+                    <property name="text">
+                     <string>无</string>
+                    </property>
+                   </item>
+                   <item>
+                    <property name="text">
+                     <string>奇</string>
+                    </property>
+                   </item>
+                   <item>
+                    <property name="text">
+                     <string>偶</string>
+                    </property>
+                   </item>
+                  </widget>
+                 </item>
+                 <item row="5" column="0" colspan="3">
+                  <widget class="QPushButton" name="connectStageButton">
+                   <property name="text">
+                    <string>打开串口</string>
+                   </property>
+                  </widget>
+                 </item>
+                </layout>
+               </widget>
+              </item>
+              <item row="1" column="0">
+               <widget class="QGroupBox" name="stageSendGroup">
+                <layout class="QGridLayout" name="stageControlsLayout">
+                 <property name="spacing">
+                  <number>4</number>
+                 </property>
+                 <item row="0" column="0">
+                  <widget class="QLabel" name="stageColumn0Label">
+                   <property name="text">
+                    <string>控制对象</string>
+                   </property>
+                  </widget>
+                 </item>
+                 <item row="0" column="1">
+                  <widget class="QLabel" name="stageColumn1Label">
+                   <property name="text">
+                    <string>速度值</string>
+                   </property>
+                  </widget>
+                 </item>
+                 <item row="0" column="2">
+                  <widget class="QLabel" name="stageColumn2Label">
+                   <property name="text">
+                    <string>持续时间</string>
+                   </property>
+                  </widget>
+                 </item>
+                 <item row="0" column="3">
+                  <widget class="QLabel" name="stageColumn3Label">
+                   <property name="text">
+                    <string>操作</string>
+                   </property>
+                  </widget>
+                 </item>
+                 <item row="1" column="0">
+                  <widget class="QLabel" name="panForwardLabel">
+                   <property name="text">
+                    <string>云台正转</string>
+                   </property>
+                  </widget>
+                 </item>
+                 <item row="1" column="1">
+                  <widget class="QSpinBox" name="panForwardSpeedSpin">
+                   <property name="minimum">
+                    <number>1</number>
+                   </property>
+                   <property name="maximum">
+                    <number>127</number>
+                   </property>
+                   <property name="value">
+                    <number>75</number>
+                   </property>
+                   <property name="toolTip">
+                    <string>平台固件速度控制值；数值不代表旋转角度。</string>
+                   </property>
+                  </widget>
+                 </item>
+                 <item row="1" column="2">
+                  <widget class="QSpinBox" name="panForwardMsSpin">
+                   <property name="suffix">
+                    <string> ms</string>
+                   </property>
+                   <property name="maximum">
+                    <number>60000</number>
+                   </property>
+                   <property name="value">
+                    <number>400</number>
+                   </property>
+                  </widget>
+                 </item>
+                 <item row="1" column="3">
+                  <widget class="QPushButton" name="panTestButton">
+                   <property name="text">
+                    <string>发送</string>
+                   </property>
+                  </widget>
+                 </item>
+                 <item row="2" column="0">
+                  <widget class="QLabel" name="panReturnLabel">
+                   <property name="text">
+                    <string>云台反转</string>
+                   </property>
+                  </widget>
+                 </item>
+                 <item row="2" column="1">
+                  <widget class="QSpinBox" name="panReturnSpeedSpin">
+                   <property name="minimum">
+                    <number>-127</number>
+                   </property>
+                   <property name="maximum">
+                    <number>-1</number>
+                   </property>
+                   <property name="value">
+                    <number>-100</number>
+                   </property>
+                   <property name="toolTip">
+                    <string>平台固件速度控制值；数值不代表旋转角度。</string>
+                   </property>
+                  </widget>
+                 </item>
+                 <item row="2" column="2">
+                  <widget class="QSpinBox" name="panReturnMsSpin">
+                   <property name="suffix">
+                    <string> ms</string>
+                   </property>
+                   <property name="maximum">
+                    <number>60000</number>
+                   </property>
+                   <property name="value">
+                    <number>3000</number>
+                   </property>
+                  </widget>
+                 </item>
+                 <item row="2" column="3">
+                  <widget class="QPushButton" name="panReturnTestButton">
+                   <property name="text">
+                    <string>发送</string>
+                   </property>
+                  </widget>
+                 </item>
+                 <item row="3" column="0">
+                  <widget class="QLabel" name="armAngleLabel">
+                   <property name="text">
+                    <string>摇臂机械角度</string>
+                   </property>
+                  </widget>
+                 </item>
+                 <item row="3" column="1" colspan="2">
+                  <widget class="QSpinBox" name="armAngleSpin">
+                   <property name="suffix">
+                    <string>°</string>
+                   </property>
+                   <property name="minimum">
+                    <number>0</number>
+                   </property>
+                   <property name="maximum">
+                    <number>180</number>
+                   </property>
+                   <property name="value">
+                    <number>90</number>
+                   </property>
+                  </widget>
+                 </item>
+                 <item row="3" column="3">
+                  <widget class="QPushButton" name="armSendButton">
+                   <property name="text">
+                    <string>发送</string>
+                   </property>
+                  </widget>
+                 </item>
+                 <item row="4" column="0" colspan="4">
+                  <widget class="QPushButton" name="panStopButton">
+                   <property name="text"><string>停止云台</string></property>
+                   <property name="toolTip"><string>发送云台速度 0，摇臂保持最后下发角度；不代表设备已回报停止。</string></property>
+                  </widget>
+                 </item>
+                </layout>
+                <property name="title">
+                 <string>发送区</string>
+                </property>
+               </widget>
+              </item>
+              <item row="1" column="1" alignment="Qt::AlignTop">
+               <widget class="QGroupBox" name="serialReceiveConfigGroup">
+                <property name="title">
+                 <string>接收区配置</string>
+                </property>
+                <layout class="QFormLayout" name="serialReceiveConfigLayout">
+                 <property name="spacing">
+                  <number>4</number>
+                 </property>
+                 <item row="0" column="0">
+                  <widget class="QLabel" name="serialReceiveModeLabel">
+                   <property name="text">
+                    <string>接收模式</string>
+                   </property>
+                  </widget>
+                 </item>
+                 <item row="0" column="1">
+                  <widget class="QComboBox" name="serialReceiveModeCombo">
+                   <property name="currentIndex">
+                    <number>0</number>
+                   </property>
+                   <item>
+                    <property name="text">
+                     <string>HEX 模式</string>
+                    </property>
+                   </item>
+                   <item>
+                    <property name="text">
+                     <string>文本模式</string>
+                    </property>
+                   </item>
+                  </widget>
+                 </item>
+                 <item row="1" column="0">
+                  <widget class="QLabel" name="serialTextEncodingLabel">
+                   <property name="text">
+                    <string>文本编码</string>
+                   </property>
+                  </widget>
+                 </item>
+                 <item row="1" column="1">
+                  <widget class="QComboBox" name="serialTextEncodingCombo">
+                   <property name="currentIndex">
+                    <number>0</number>
+                   </property>
+                   <item>
+                    <property name="text">
+                     <string>GBK</string>
+                    </property>
+                   </item>
+                   <item>
+                    <property name="text">
+                     <string>UTF-8</string>
+                    </property>
+                   </item>
+                   <item>
+                    <property name="text">
+                     <string>GB18030</string>
+                    </property>
+                   </item>
+                   <item>
+                    <property name="text">
+                     <string>ASCII</string>
+                    </property>
+                   </item>
+                   <property name="enabled">
+                    <bool>false</bool>
+                   </property>
+                   <property name="toolTip">
+                    <string>仅在文本模式下设置接收数据的解码方式，默认 GBK。</string>
+                   </property>
+                  </widget>
+                 </item>
+                </layout>
+               </widget>
+              </item>
+             </layout>
+             <property name="title">
+              <string>运动平台控制</string>
+             </property>
+            </widget>
+           </item>
+           <item row="1" column="2">
+            <widget class="QGroupBox" name="captureTasksGroup">
+             <property name="title">
+              <string>采集与扫描计划</string>
+             </property>
+             <layout class="QVBoxLayout" name="captureTasksLayout">
+              <property name="spacing">
+               <number>6</number>
+              </property>
+              <property name="leftMargin">
+               <number>6</number>
+              </property>
+              <property name="topMargin">
+               <number>6</number>
+              </property>
+              <property name="rightMargin">
+               <number>6</number>
+              </property>
+              <property name="bottomMargin">
+               <number>6</number>
+              </property>
+              <item>
+               <widget class="QGroupBox" name="captureGroup">
+                <layout class="QGridLayout" name="captureGroupLayout">
+                 <property name="spacing">
+                  <number>4</number>
+                 </property>
+                 <property name="leftMargin">
+                  <number>6</number>
+                 </property>
+                 <property name="topMargin">
+                  <number>6</number>
+                 </property>
+                 <property name="rightMargin">
+                  <number>6</number>
+                 </property>
+                 <property name="bottomMargin">
+                  <number>6</number>
+                 </property>
+                 <item row="0" column="0" colspan="2">
+                  <widget class="QLabel" name="captureGroupNote">
+                   <property name="text">
+                    <string>原始图像保存目录</string>
+                   </property>
+                  </widget>
+                 </item>
+                 <item row="1" column="0">
+                  <widget class="QLineEdit" name="captureGroupOutputEdit">
+                   <property name="placeholderText">
+                    <string>选择图像输出目录</string>
+                   </property>
+                  </widget>
+                 </item>
+                 <item row="1" column="1">
+                  <widget class="QPushButton" name="browseCaptureGroupOutputButton">
+                   <property name="text">
+                    <string>选择…</string>
+                   </property>
+                  </widget>
+                 </item>
+                 <item row="2" column="0" colspan="2">
+                  <widget class="QPushButton" name="captureGroupButton">
+                   <property name="text">
+                    <string>采集一组图像</string>
+                   </property>
+                  </widget>
+                 </item>
+                </layout>
+                <property name="title">
+                 <string>单组图像采集</string>
+                </property>
+               </widget>
+              </item>
+              <item>
+               <widget class="QGroupBox" name="rotaryCaptureGroup">
+                <layout class="QGridLayout" name="rotaryCaptureLayout">
+                 <property name="spacing">
+                  <number>4</number>
+                 </property>
+                 <property name="leftMargin">
+                  <number>6</number>
+                 </property>
+                 <property name="topMargin">
+                  <number>6</number>
+                 </property>
+                 <property name="rightMargin">
+                  <number>6</number>
+                 </property>
+                 <property name="bottomMargin">
+                  <number>6</number>
+                 </property>
+                 <item row="0" column="0">
+                  <widget class="QLineEdit" name="rotaryCaptureOutputEdit">
+                   <property name="placeholderText">
+                    <string>选择原始图像输出目录</string>
+                   </property>
+                  </widget>
+                 </item>
+                 <item row="0" column="1">
+                  <widget class="QPushButton" name="browseRotaryCaptureOutputButton">
+                   <property name="text">
+                    <string>选择…</string>
+                   </property>
+                  </widget>
+                 </item>
+                 <item row="1" column="0" colspan="2">
+                  <widget class="QPushButton" name="rotaryCaptureButton">
+                   <property name="text">
+                    <string>采集 24 组图像</string>
+                   </property>
+                  </widget>
+                 </item>
+                </layout>
+                <property name="title">
+                 <string>全周图像采集</string>
+                </property>
+               </widget>
+              </item>
+              <item>
+               <widget class="QGroupBox" name="scanPlanSettingsGroup">
+                <property name="title">
+                 <string>扫描计划</string>
+                </property>
+                <layout class="QFormLayout" name="scanPlanSettingsLayout">
+                 <property name="verticalSpacing">
+                  <number>4</number>
+                 </property>
+                 <property name="leftMargin">
+                  <number>6</number>
+                 </property>
+                 <property name="topMargin">
+                  <number>6</number>
+                 </property>
+                 <property name="rightMargin">
+                  <number>6</number>
+                 </property>
+                 <property name="bottomMargin">
+                  <number>6</number>
+                 </property>
+                 <item row="0" column="0">
+                  <widget class="QLabel" name="panStepAngleLabel">
+                   <property name="text">
+                    <string>水平步进</string>
+                   </property>
+                  </widget>
+                 </item>
+                 <item row="0" column="1">
+                  <widget class="QLabel" name="panStepAngleValueLabel">
+                   <property name="styleSheet">
+                    <string>font-weight: 600; color: #1677b8;</string>
+                   </property>
+                   <property name="text">
+                    <string>约 45° × 8 方位</string>
+                   </property>
+                  </widget>
+                 </item>
+                 <item row="1" column="0">
+                  <widget class="QLabel" name="armTiltOffsetLabel">
+                   <property name="text">
+                    <string>摇臂俯仰偏移</string>
+                   </property>
+                  </widget>
+                 </item>
+                 <item row="1" column="1">
+                  <widget class="QSpinBox" name="armTiltOffsetSpin">
+                   <property name="suffix">
+                    <string>°</string>
+                   </property>
+                   <property name="minimum">
+                    <number>0</number>
+                   </property>
+                   <property name="maximum">
+                    <number>35</number>
+                   </property>
+                   <property name="value">
+                    <number>15</number>
+                   </property>
+                   <property name="toolTip">
+                    <string>采集计划在水平机械角两侧使用该偏移量</string>
+                   </property>
+                  </widget>
+                 </item>
+                 <item row="2" column="0" colspan="2">
+                  <widget class="QLabel" name="scanScheduleLabel">
+                   <property name="styleSheet">
+                    <string>color: #2878a8; font-weight: 600;</string>
+                   </property>
+                   <property name="wordWrap">
+                    <bool>true</bool>
+                   </property>
+                   <property name="text">
+                    <string>8 个方位 × 3 个俯仰角，共 24 组</string>
+                   </property>
+                  </widget>
+                 </item>
+                 <item row="3" column="0" colspan="2">
+                  <widget class="QPushButton" name="demoScanButton">
+                   <property name="text">
+                    <string>投影与运动演示</string>
+                   </property>
+                   <property name="toolTip">
+                    <string>按扫描计划演示投影和运动，不连接相机、不采集图像。</string>
+                   </property>
+                  </widget>
+                 </item>
+                </layout>
+               </widget>
+              </item>
+              <item>
+               <widget class="QPushButton" name="stopCaptureButton">
+                <property name="text">
+                 <string>停止当前采集或演示</string>
+                </property>
+               </widget>
+              </item>
+              <item>
+               <widget class="QLabel" name="captureStatusLabel">
+                <property name="text">
+                 <string>采集状态：空闲</string>
+                </property>
+                <property name="wordWrap">
+                 <bool>true</bool>
+                </property>
+               </widget>
+              </item>
+             </layout>
+            </widget>
+           </item>
+          </layout>
+         </widget>
+         <widget class="QWidget" name="reconstructionPage">
+          <attribute name="title">
+           <string>重建算法</string>
+          </attribute>
+          <layout class="QVBoxLayout" name="reconstructionPageLayout">
+           <property name="spacing">
+            <number>6</number>
+           </property>
+           <property name="leftMargin">
+            <number>6</number>
+           </property>
+           <property name="topMargin">
+            <number>6</number>
+           </property>
+           <property name="rightMargin">
+            <number>6</number>
+           </property>
+           <property name="bottomMargin">
+            <number>6</number>
+           </property>
+           <item>
+            <widget class="QGroupBox" name="calibrationGroup">
+             <property name="title">
+              <string>标定文件</string>
+             </property>
+             <layout class="QGridLayout" name="calibrationLayout">
+              <property name="verticalSpacing">
+               <number>4</number>
+              </property>
+              <property name="leftMargin">
+               <number>8</number>
+              </property>
+              <property name="topMargin">
+               <number>4</number>
+              </property>
+              <property name="rightMargin">
+               <number>8</number>
+              </property>
+              <property name="bottomMargin">
+               <number>6</number>
+              </property>
+              <item row="0" column="0">
+               <widget class="QLabel" name="cameraCalibrationLabel">
+                <property name="text">
+                 <string>相机标定 YAML</string>
+                </property>
+               </widget>
+              </item>
+              <item row="0" column="1">
+               <widget class="QLineEdit" name="cameraCalibrationEdit">
+                <property name="placeholderText">
+                 <string>可留空使用默认相机标定</string>
+                </property>
+               </widget>
+              </item>
+              <item row="0" column="2">
+               <widget class="QPushButton" name="browseCameraCalibrationButton">
+                <property name="text">
+                 <string>选择文件…</string>
+                </property>
+               </widget>
+              </item>
+              <item row="1" column="0">
+               <widget class="QLabel" name="calibrationLabel">
+                <property name="text">
+                 <string>深度-相位标定</string>
+                </property>
+               </widget>
+              </item>
+              <item row="1" column="1">
+               <widget class="QLineEdit" name="calibrationEdit">
+                <property name="placeholderText">
+                 <string>可留空使用默认深度标定</string>
+                </property>
+               </widget>
+              </item>
+              <item row="1" column="2">
+               <widget class="QPushButton" name="browseCalibrationButton">
+                <property name="text">
+                 <string>选择文件…</string>
+                </property>
+               </widget>
+              </item>
+             </layout>
+            </widget>
+           </item>
+           <item>
+            <widget class="QGroupBox" name="workflowGroup">
+             <layout class="QVBoxLayout" name="workflowLayout">
+              <property name="spacing">
+               <number>4</number>
+              </property>
+              <property name="leftMargin">
+               <number>6</number>
+              </property>
+              <property name="rightMargin">
+               <number>6</number>
+              </property>
+              <property name="topMargin">
+               <number>6</number>
+              </property>
+              <property name="bottomMargin">
+               <number>6</number>
+              </property>
+              <item>
+               <layout class="QGridLayout" name="reconstructionTasksLayout">
+                <property name="spacing">
+                 <number>4</number>
+                </property>
+                <property name="leftMargin">
+                 <number>6</number>
+                </property>
+                <property name="rightMargin">
+                 <number>6</number>
+                </property>
+                <property name="topMargin">
+                 <number>6</number>
+                </property>
+                <property name="bottomMargin">
+                 <number>6</number>
+                </property>
+                <item row="0" column="0">
+                 <widget class="QGroupBox" name="rebuildGroup">
+                  <layout class="QGridLayout" name="rebuildGroupLayout">
+                   <property name="spacing">
+                    <number>4</number>
+                   </property>
+                   <property name="leftMargin">
+                    <number>6</number>
+                   </property>
+                   <property name="rightMargin">
+                    <number>6</number>
+                   </property>
+                   <property name="topMargin">
+                    <number>6</number>
+                   </property>
+                   <property name="bottomMargin">
+                    <number>6</number>
+                   </property>
+                   <item row="0" column="0">
+                    <widget class="QLabel" name="rebuildGroupInputLabel">
+                     <property name="text">
+                      <string>图像目录</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="0" column="1">
+                    <widget class="QLineEdit" name="rebuildGroupInputEdit">
+                     <property name="placeholderText">
+                      <string>选择已有图像目录</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="0" column="2">
+                    <widget class="QPushButton" name="browseRebuildGroupInputButton">
+                     <property name="text">
+                      <string>选择…</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="1" column="0">
+                    <widget class="QLabel" name="rebuildGroupOutputLabel">
+                     <property name="text">
+                      <string>结果目录</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="1" column="1">
+                    <widget class="QLineEdit" name="rebuildGroupOutputEdit">
+                     <property name="placeholderText">
+                      <string>选择深度图和点云输出目录</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="1" column="2">
+                    <widget class="QPushButton" name="browseRebuildGroupOutputButton">
+                     <property name="text">
+                      <string>选择…</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="0" column="3" rowspan="2">
+                    <widget class="QPushButton" name="rebuildGroupButton">
+                     <property name="text">
+                      <string>开始重建</string>
+                     </property>
+                    </widget>
+                   </item>
+                  </layout>
+                  <property name="title">
+                   <string>已有图像重建</string>
+                  </property>
+                 </widget>
+                </item>
+                <item row="0" column="1">
+                 <widget class="QGroupBox" name="rotaryRebuildGroup">
+                  <layout class="QGridLayout" name="rotaryRebuildLayout">
+                   <property name="spacing">
+                    <number>4</number>
+                   </property>
+                   <property name="leftMargin">
+                    <number>6</number>
+                   </property>
+                   <property name="rightMargin">
+                    <number>6</number>
+                   </property>
+                   <property name="topMargin">
+                    <number>6</number>
+                   </property>
+                   <property name="bottomMargin">
+                    <number>6</number>
+                   </property>
+                   <item row="0" column="0">
+                    <widget class="QLabel" name="rotaryRebuildInputEditLabel">
+                     <property name="text">
+                      <string>图像目录</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="0" column="1">
+                    <widget class="QLineEdit" name="rotaryRebuildInputEdit">
+                     <property name="placeholderText">
+                      <string>选择已有扫描图像目录</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="0" column="2">
+                    <widget class="QPushButton" name="browseRotaryRebuildInputButton">
+                     <property name="text">
+                      <string>输入…</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="1" column="0">
+                    <widget class="QLabel" name="rotaryRebuildOutputEditLabel">
+                     <property name="text">
+                      <string>结果目录</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="1" column="1">
+                    <widget class="QLineEdit" name="rotaryRebuildOutputEdit">
+                     <property name="placeholderText">
+                      <string>选择融合结果输出目录</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="1" column="2">
+                    <widget class="QPushButton" name="browseRotaryRebuildOutputButton">
+                     <property name="text">
+                      <string>输出…</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="0" column="3" rowspan="2">
+                    <widget class="QPushButton" name="rotaryRebuildButton">
+                     <property name="text">
+                      <string>重建与融合</string>
+                     </property>
+                    </widget>
+                   </item>
+                  </layout>
+                  <property name="title">
+                   <string>已有多视角数据重建</string>
+                  </property>
+                 </widget>
+                </item>
+                <item row="1" column="0">
+                 <widget class="QGroupBox" name="singleCaptureGroup">
+                  <layout class="QGridLayout" name="singleCaptureLayout">
+                   <property name="spacing">
+                    <number>4</number>
+                   </property>
+                   <property name="leftMargin">
+                    <number>6</number>
+                   </property>
+                   <property name="rightMargin">
+                    <number>6</number>
+                   </property>
+                   <property name="topMargin">
+                    <number>6</number>
+                   </property>
+                   <property name="bottomMargin">
+                    <number>6</number>
+                   </property>
+                   <item row="0" column="0">
+                    <widget class="QLabel" name="singleCaptureNote">
+                     <property name="text">
+                      <string>结果目录</string>
+                     </property>
+                     <property name="toolTip">
+                      <string>原始图像根据逐组数据导出选项保存。</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="0" column="1">
+                    <widget class="QLineEdit" name="singleCaptureOutputEdit">
+                     <property name="placeholderText">
+                      <string>选择深度图和点云输出目录</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="0" column="2">
+                    <widget class="QPushButton" name="browseSingleCaptureOutputButton">
+                     <property name="text">
+                      <string>选择…</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="0" column="3">
+                    <widget class="QPushButton" name="singleCaptureReconstructButton">
+                     <property name="text">
+                      <string>开始采集与重建</string>
+                     </property>
+                    </widget>
+                   </item>
+                  </layout>
+                  <property name="title">
+                   <string>单视角采集与重建</string>
+                  </property>
+                 </widget>
+                </item>
+                <item row="1" column="1">
+                 <widget class="QGroupBox" name="rotaryCaptureReconstructGroup">
+                  <layout class="QGridLayout" name="rotaryCaptureReconstructLayout">
+                   <property name="spacing">
+                    <number>4</number>
+                   </property>
+                   <property name="leftMargin">
+                    <number>6</number>
+                   </property>
+                   <property name="rightMargin">
+                    <number>6</number>
+                   </property>
+                   <property name="topMargin">
+                    <number>6</number>
+                   </property>
+                   <property name="bottomMargin">
+                    <number>6</number>
+                   </property>
+                   <item row="0" column="0">
+                    <widget class="QLabel" name="rotaryCaptureReconstructOutputLabel">
+                     <property name="text">
+                      <string>结果目录</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="0" column="1">
+                    <widget class="QLineEdit" name="rotaryCaptureReconstructOutputEdit">
+                     <property name="placeholderText">
+                      <string>选择扫描结果输出目录</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="0" column="2">
+                    <widget class="QPushButton" name="browseRotaryCaptureReconstructOutputButton">
+                     <property name="text">
+                      <string>选择…</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="0" column="3">
+                    <widget class="QPushButton" name="rotaryCaptureReconstructButton">
+                     <property name="text">
+                      <string>开始并行扫描</string>
+                     </property>
+                     <property name="toolTip">
+                      <string>采集与逐组重建并行；第三组重建完成后立即启动增量配准，与后续采集和重建并行。全部完成后执行最终融合，使用参数配置页已写入的参数。</string>
+                     </property>
+                    </widget>
+                   </item>
+                  </layout>
+                  <property name="title">
+                   <string>360°并行采集、重建与配准</string>
+                  </property>
+                 </widget>
+                </item>
+               </layout>
+              </item>
+              <item>
+               <layout class="QHBoxLayout" name="workflowFooterLayout">
+                <item>
+                 <widget class="QProgressBar" name="taskProgressBar">
+                  <property name="value">
+                   <number>0</number>
+                  </property>
+                  <property name="format">
+                   <string>空闲</string>
+                  </property>
+                 </widget>
+                </item>
+                <item>
+                 <widget class="QLabel" name="queueStatusLabel">
+                  <property name="text">
+                   <string>队列：空闲  |  已完成 0 / 0 组</string>
+                  </property>
+                 </widget>
+                </item>
+                <item>
+                 <widget class="QPushButton" name="stopTaskButton">
+                  <property name="toolTip">
+                   <string>请求停止当前采集、重建或投影与运动演示任务。</string>
+                  </property>
+                  <property name="text">
+                   <string>停止当前重建任务</string>
+                  </property>
+                 </widget>
+                </item>
+               </layout>
+              </item>
+             </layout>
+             <property name="title">
+              <string>重建任务</string>
+             </property>
+            </widget>
+           </item>
+           <item>
+            <layout class="QHBoxLayout" name="scanParametersLayout">
+             <property name="spacing">
+              <number>6</number>
+             </property>
+             <property name="leftMargin">
+              <number>6</number>
+             </property>
+             <property name="topMargin">
+              <number>6</number>
+             </property>
+             <property name="rightMargin">
+              <number>6</number>
+             </property>
+             <property name="bottomMargin">
+              <number>6</number>
+             </property>
+             <item>
+              <widget class="QGroupBox" name="artifactSettingsGroup">
+               <layout class="QGridLayout" name="artifactSettingsLayout">
+                <property name="spacing">
+                 <number>4</number>
+                </property>
+                <property name="leftMargin">
+                 <number>6</number>
+                </property>
+                <property name="rightMargin">
+                 <number>6</number>
+                </property>
+                <property name="topMargin">
+                 <number>6</number>
+                </property>
+                <property name="bottomMargin">
+                 <number>6</number>
+                </property>
+                <item row="0" column="0" colspan="2">
+                 <widget class="QCheckBox" name="retainCaptureImagesCheck">
+                  <property name="text">
+                   <string>保留单视角采集原图</string>
+                  </property>
+                  <property name="checked">
+                   <bool>true</bool>
+                  </property>
+                  <property name="toolTip">
+                   <string>单视角一键采集任务自动创建图像目录；取消勾选后，任务结束时删除本次采集原图。</string>
+                  </property>
+                 </widget>
+                </item>
+                <item row="1" column="0">
+                 <widget class="QCheckBox" name="saveOriginalImagesCheck">
+                  <property name="text">
+                   <string>保存多视角原始图像</string>
+                  </property>
+                 </widget>
+                </item>
+                <item row="1" column="1">
+                 <widget class="QCheckBox" name="saveDepthMapsCheck">
+                  <property name="text">
+                   <string>保存多视角相位、深度和有效掩膜</string>
+                  </property>
+                 </widget>
+                </item>
+                <item row="2" column="0">
+                 <widget class="QCheckBox" name="saveLocalPointCloudsCheck">
+                  <property name="text">
+                   <string>保存多视角后处理点云</string>
+                  </property>
+                 </widget>
+                </item>
+                <item row="2" column="1">
+                 <widget class="QCheckBox" name="saveRegistrationDiagnosticsCheck">
+                  <property name="text">
+                   <string>保存多视角配准诊断与变换</string>
+                  </property>
+                  <property name="checked">
+                   <bool>true</bool>
+                  </property>
+                 </widget>
+                </item>
+               </layout>
+               <property name="title">
+                <string>数据导出配置</string>
+               </property>
+              </widget>
+             </item>
+            </layout>
+           </item>
+           <item>
+            <layout class="QHBoxLayout" name="reconstructionResultsLayout">
+             <property name="spacing">
+              <number>6</number>
+             </property>
+             <property name="leftMargin">
+              <number>6</number>
+             </property>
+             <property name="topMargin">
+              <number>6</number>
+             </property>
+             <property name="rightMargin">
+              <number>6</number>
+             </property>
+             <property name="bottomMargin">
+              <number>6</number>
+             </property>
+             <item>
+              <widget class="QGroupBox" name="logGroup">
+               <property name="title">
+                <string>终端输出</string>
+               </property>
+               <layout class="QVBoxLayout" name="logLayout">
+                <item>
+                 <widget class="QPlainTextEdit" name="terminalOutput">
+                  <property name="readOnly">
+                   <bool>true</bool>
+                  </property>
+                  <property name="maximumBlockCount">
+                   <number>5000</number>
+                  </property>
+                  <property name="placeholderText">
+                   <string>采集与重建日志将在此显示</string>
+                  </property>
+                  <property name="minimumSize">
+                   <size>
+                    <width>0</width>
+                    <height>100</height>
+                   </size>
+                  </property>
+                 </widget>
+                </item>
+               </layout>
+              </widget>
+             </item>
+             <item>
+              <widget class="QGroupBox" name="groupStatusGroup">
+               <layout class="QVBoxLayout" name="groupStatusLayout">
+                <item>
+                 <widget class="QTableWidget" name="groupStatusTable">
+                  <property name="rowCount">
+                   <number>0</number>
+                  </property>
+                  <property name="columnCount">
+                   <number>6</number>
+                  </property>
+                  <column>
+                   <property name="text">
+                    <string>组号</string>
+                   </property>
+                  </column>
+                  <column>
+                   <property name="text">
+                    <string>采集</string>
+                   </property>
+                  </column>
+                  <column>
+                   <property name="text">
+                    <string>重建</string>
+                   </property>
+                  </column>
+                  <column>
+                   <property name="text">
+                    <string>配准</string>
+                   </property>
+                  </column>
+                  <column>
+                   <property name="text">
+                    <string>耗时</string>
+                   </property>
+                  </column>
+                  <column>
+                   <property name="text">
+                    <string>点云</string>
+                   </property>
+                  </column>
+                  <property name="minimumSize">
+                   <size>
+                    <width>0</width>
+                    <height>100</height>
+                   </size>
+                  </property>
+                 </widget>
+                </item>
+                <item>
+                 <widget class="QLabel" name="groupPreviewHintLabel">
+                  <property name="styleSheet">
+                   <string>color: #647887;</string>
+                  </property>
+                  <property name="text">
+                   <string>组有点云文件时，点击“查看”可单独预览。</string>
+                  </property>
+                  <property name="wordWrap">
+                   <bool>true</bool>
+                  </property>
+                 </widget>
+                </item>
+               </layout>
+               <property name="title">
+                <string>逐组处理状态</string>
+               </property>
+              </widget>
+             </item>
+            </layout>
+           </item>
+          </layout>
+         </widget>
+        </widget>
+       </item>
+      </layout>
+     </widget>
+    </item>
+   </layout>
+  </widget>
+  <widget class="QMenuBar" name="menubar">
+   <widget class="QMenu" name="menuFile">
+    <property name="title">
+     <string>文件</string>
+    </property>
+    <addaction name="actionOpenPointCloud" />
+    <addaction name="separator" />
+    <addaction name="actionSaveSettings" />
+    <addaction name="actionLoadSettings" />
+    <addaction name="separator" />
+    <addaction name="actionExit" />
+   </widget>
+   <widget class="QMenu" name="menuTools">
+    <property name="title">
+     <string>工具</string>
+    </property>
+    <addaction name="actionOpenResults" />
+    <addaction name="actionClearLog" />
+   </widget>
+   <widget class="QMenu" name="menuHelp">
+    <property name="title">
+     <string>帮助</string>
+    </property>
+    <addaction name="actionAbout" />
+   </widget>
+   <addaction name="menuFile" />
+   <addaction name="menuTools" />
+   <addaction name="menuHelp" />
+  </widget>
+  <widget class="QStatusBar" name="statusbar" />
+  <action name="actionSaveSettings">
+   <property name="text">
+    <string>保存界面设置</string>
+   </property>
+   <property name="toolTip">
+    <string>保存全部界面参数、路径和窗口布局，不导出点云文件。</string>
+   </property>
+  </action>
+  <action name="actionLoadSettings">
+   <property name="text">
+    <string>加载界面设置</string>
+   </property>
+  </action>
+  <action name="actionExit">
+   <property name="text">
+    <string>退出</string>
+   </property>
+  </action>
+  <action name="actionOpenResults">
+   <property name="text">
+    <string>打开结果目录</string>
+   </property>
+  </action>
+  <action name="actionClearLog">
+   <property name="text">
+    <string>清空日志</string>
+   </property>
+  </action>
+  <action name="actionAbout">
+   <property name="text">
+    <string>关于</string>
+   </property>
+  </action>
+  <action name="actionOpenPointCloud">
+   <property name="text">
+    <string>打开点云文件…</string>
+   </property>
+   <property name="toolTip">
+    <string>选择本地 PLY 文件，在独立窗口中查看。</string>
+   </property>
+  </action>
+  <property name="minimumSize">
+   <size>
+    <width>1200</width>
+    <height>780</height>
+   </size>
+  </property>
+ </widget>
+ <resources />
+ <connections />
+</ui>

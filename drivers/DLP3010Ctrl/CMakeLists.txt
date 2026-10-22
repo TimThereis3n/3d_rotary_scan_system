@@ -49,6 +49,9 @@ set(DLP_SOURCES
     src/dlpc34xx.c
     src/dlp_control.cpp
 )
+if(WIN32)
+    list(APPEND DLP_SOURCES src/cypress_timer_win.c)
+endif()
 
 add_library(dlp_core STATIC ${DLP_SOURCES})
 

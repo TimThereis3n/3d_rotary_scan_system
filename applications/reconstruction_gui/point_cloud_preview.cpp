@@ -1,0 +1,205 @@
+#include "point_cloud_preview.h"
+#include "point_cloud_data.h"
+#include "point_cloud_viewer.h"
+#include "ui_point_cloud_preview.h"
+
+#include <QCheckBox>
+#include <QComboBox>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QFutureWatcher>
+#include <QPushButton>
+#include <QSlider>
+#include <QtConcurrent/QtConcurrentRun>
+
+#include <exception>
+#include <stdexcept>
+#include <QSignalBlocker>
+#include <utility>
+
+PointCloudPreviewDialog::PointCloudPreviewDialog(QWidget* parent)
+    : QDialog(parent), ui_(new Ui::PointCloudPreviewDialog) {
+    ui_->setupUi(this);
+
+    ui_->viewerLayout->removeWidget(ui_->viewerPlaceholder);
+    delete ui_->viewerPlaceholder;
+    ui_->viewerPlaceholder = nullptr;
+    viewer_ = new PointCloudViewer(ui_->viewerFrame);
+    viewer_->setObjectName(QStringLiteral("pointCloudViewer"));
+    ui_->viewerLayout->addWidget(viewer_, 1);
+    groupCombo_ = new QComboBox(this);
+    groupCombo_->setObjectName(QStringLiteral("pointCloudGroupCombo"));
+    groupCombo_->hide();
+    ui_->rootLayout->insertWidget(1, groupCombo_);
+    loadWatcher_ = new QFutureWatcher<PointCloudLoadResult>(this);
+    connect(groupCombo_, &QComboBox::currentIndexChanged, this, [this] {
+        QSet<int> visible;
+        const int group = groupCombo_->currentData().toInt();
+        if (group < 0) {
+            // Index zero is the merged cloud; do not overlay it a second time.
+            for (int i = 1; i < groupCombo_->count() - 1; ++i) visible.insert(i);
+        } else visible.insert(group);
+        viewer_->setVisibleGroups(visible);
+        viewer_->resetView();
+        updateControlSummary();
+    });
+    connect(viewer_, &PointCloudViewer::viewChanged, this, &PointCloudPreviewDialog::updateControlSummary);
+
+    connect(loadWatcher_, &QFutureWatcher<PointCloudLoadResult>::finished,
+            this, &PointCloudPreviewDialog::finishPointCloudLoad);
+    connect(ui_->openFileButton, &QPushButton::clicked, this, &PointCloudPreviewDialog::choosePointCloud);
+    connect(ui_->closeButton, &QPushButton::clicked, this, &QDialog::close);
+    connect(ui_->resetViewButton, &QPushButton::clicked, this, [this] {
+        ui_->showAxesCheck->setChecked(true);
+        ui_->colorModeCombo->setCurrentIndex(0);
+        ui_->pointSizeSlider->setValue(2);
+        applyViewerControls();
+        viewer_->resetView();
+        updateControlSummary();
+    });
+    connect(ui_->showAxesCheck, &QCheckBox::toggled, this, [this] {
+        applyViewerControls();
+        updateControlSummary();
+    });
+    connect(ui_->colorModeCombo, &QComboBox::currentIndexChanged, this, [this] {
+        applyViewerControls();
+        updateControlSummary();
+    });
+    connect(ui_->pointSizeSlider, &QSlider::valueChanged, this, [this] {
+        applyViewerControls();
+        updateControlSummary();
+    });
+    connect(ui_->saveScreenshotButton, &QPushButton::clicked, this, &PointCloudPreviewDialog::saveScreenshot);
+    applyViewerControls();
+    updateControlSummary();
+}
+
+PointCloudPreviewDialog::~PointCloudPreviewDialog() {
+    delete ui_;
+}
+
+void PointCloudPreviewDialog::openPointCloud(const QString& path) {
+    if (path.trimmed().isEmpty()) {
+        choosePointCloud();
+        return;
+    }
+    ui_->filePathEdit->setText(path);
+    updateFileInfo(path);
+    show();
+    raise();
+    activateWindow();
+}
+
+void PointCloudPreviewDialog::choosePointCloud() {
+    const auto path = QFileDialog::getOpenFileName(this, QStringLiteral("打开点云文件"),
+        ui_->filePathEdit->text(), QStringLiteral("PLY 点云 (*.ply);;所有文件 (*.*)"));
+    if (!path.isEmpty()) openPointCloud(path);
+}
+
+void PointCloudPreviewDialog::updateFileInfo(const QString& path) {
+    if (!loadingPath_.isEmpty()) {
+        queuedPath_ = path;
+        ui_->fileInfoLabel->setText(QStringLiteral("当前点云加载完成后将打开：%1").arg(QFileInfo(path).fileName()));
+        return;
+    }
+    const QFileInfo info(path);
+    groupCombo_->hide();
+    if (!info.isFile()) {
+        ui_->openFileButton->setEnabled(true);
+        viewer_->setGroups({});
+        loadMessage_ = QStringLiteral("无法加载点云文件");
+        ui_->fileInfoLabel->setText(QStringLiteral("文件不存在：%1").arg(path));
+        updateControlSummary();
+        return;
+    }
+    loadingPath_ = path;
+    queuedPath_.clear();
+    ui_->openFileButton->setEnabled(false);
+    ui_->fileInfoLabel->setText(QStringLiteral("正在使用 PCL 加载：%1").arg(info.fileName()));
+    loadMessage_ = QStringLiteral("正在加载点云文件");
+    viewer_->setGroups({});
+    updateControlSummary();
+    loadWatcher_->setFuture(QtConcurrent::run([path] {
+        PointCloudLoadResult result;
+        try { result = loadPointCloudPreview(path); }
+        catch (const std::exception& error) { result.error = QString::fromUtf8(error.what()); }
+        catch (...) { result.error = QStringLiteral("Unknown PLY loading error"); }
+        return result;
+    }));
+}
+
+void PointCloudPreviewDialog::finishPointCloudLoad() {
+    const auto path = loadingPath_;
+    loadingPath_.clear();
+    if (!queuedPath_.isEmpty()) {
+        const auto nextPath = queuedPath_;
+        queuedPath_.clear();
+        updateFileInfo(nextPath);
+        return;
+    }
+
+    ui_->openFileButton->setEnabled(true);
+    const QFileInfo info(path);
+    try {
+        auto result = loadWatcher_->result();
+        if (!result.error.isEmpty()) throw std::runtime_error(result.error.toUtf8().constData());
+        {
+            const QSignalBlocker blocker(groupCombo_);
+            groupCombo_->clear();
+            for (qsizetype i = 0; i < result.groups.size(); ++i)
+                groupCombo_->addItem(QStringLiteral("显示：") + result.groups[i].name, int(i));
+            if (result.grouped) groupCombo_->addItem(QStringLiteral("显示：全部已注册组"), -1);
+            groupCombo_->setCurrentIndex(0);
+        }
+        groupCombo_->setVisible(result.grouped);
+        viewer_->setGroups(std::move(result.groups));
+        loadMessage_ = result.message;
+        ui_->fileInfoLabel->setText(QStringLiteral("文件：%1    有效点数：%2    大小：%3 KB")
+            .arg(info.fileName()).arg(viewer_->visiblePointCount())
+            .arg(info.size() / 1024.0, 0, 'f', 1));
+    } catch (const std::exception& error) {
+        viewer_->setGroups({});
+        loadMessage_ = QStringLiteral("PLY 加载失败");
+        ui_->fileInfoLabel->setText(QStringLiteral("PLY 加载失败：%1")
+            .arg(QString::fromUtf8(error.what())));
+    }
+    applyViewerControls();
+    updateControlSummary();
+}
+
+void PointCloudPreviewDialog::applyViewerControls() {
+    if (!viewer_) return;
+    const int comboIndex = ui_->colorModeCombo->currentIndex();
+    const int colorMode = comboIndex == 0 ? 0 : comboIndex == 1 ? 2 : 3;
+    viewer_->setAxesVisible(ui_->showAxesCheck->isChecked());
+    viewer_->setColorMode(colorMode);
+    viewer_->setPointSize(ui_->pointSizeSlider->value());
+}
+
+void PointCloudPreviewDialog::updateControlSummary() {
+    const auto mode = ui_->colorModeCombo->currentText();
+    const auto axes = ui_->showAxesCheck->isChecked() ? QStringLiteral("坐标轴开") : QStringLiteral("坐标轴关");
+    const auto points = viewer_ ? viewer_->visiblePointCount() : 0;
+    ui_->saveScreenshotButton->setEnabled(points > 0 && viewer_->renderingReady());
+    const auto renderError = viewer_->renderingError();
+    if (!renderError.isEmpty()) {
+        ui_->viewerHelpLabel->setText(QStringLiteral("OpenGL 初始化失败：%1").arg(renderError));
+        return;
+    }
+    ui_->viewerHelpLabel->setText(QStringLiteral(
+        "%1  |  点数：%2  |  %3  |  着色：%4  |  点大小：%5  |  左键旋转、右键平移、滚轮缩放")
+        .arg(loadMessage_).arg(points).arg(axes).arg(mode)
+        .arg(ui_->pointSizeSlider->value()));
+}
+
+void PointCloudPreviewDialog::saveScreenshot() {
+    const auto path = QFileDialog::getSaveFileName(this, QStringLiteral("保存点云视图截图"),
+        QStringLiteral("point_cloud_preview.png"), QStringLiteral("PNG 图像 (*.png);;JPEG 图像 (*.jpg *.jpeg)"));
+    if (path.isEmpty()) return;
+    const auto image = viewer_->grabFramebuffer();
+    if (image.isNull() || !image.save(path)) {
+        ui_->fileInfoLabel->setText(QStringLiteral("截图保存失败：%1").arg(path));
+    } else {
+        ui_->fileInfoLabel->setText(QStringLiteral("点云视图截图已保存：%1").arg(path));
+    }
+}

@@ -1,0 +1,84 @@
+#pragma once
+
+#include <QOpenGLBuffer>
+#include <QOpenGLFunctions>
+#include <QOpenGLShaderProgram>
+#include <QOpenGLWidget>
+#include <QPoint>
+#include <QSet>
+#include <QString>
+#include <QVector3D>
+#include <QVector>
+#include <QColor>
+
+class QMouseEvent;
+class QWheelEvent;
+
+struct PointCloudGroupData {
+    QString name;
+    QVector<QVector3D> points;
+    QVector<quint32> colors;
+    bool hasColor = false;
+};
+
+class PointCloudViewer final : public QOpenGLWidget, protected QOpenGLFunctions {
+    Q_OBJECT
+public:
+    explicit PointCloudViewer(QWidget* parent = nullptr);
+    ~PointCloudViewer() override;
+
+    void setGroups(QVector<PointCloudGroupData> groups);
+    void setVisibleGroups(const QSet<int>& indices);
+    void setColorMode(int mode);
+    int colorMode() const;
+    void setPointSize(int size);
+    void setAxesVisible(bool visible);
+    void setDarkBackground(bool dark);
+    void resetView();
+    void setPresetView(int view);
+    qsizetype pointCount() const;
+    qsizetype visiblePointCount() const;
+    qsizetype displayedPointCount() const;
+    QString renderingError() const;
+    bool renderingReady() const;
+    QVector3D minimum() const;
+    QVector3D maximum() const;
+
+signals:
+    void viewChanged();
+
+protected:
+    void initializeGL() override;
+    void resizeGL(int width, int height) override;
+    void paintGL() override;
+    void mousePressEvent(QMouseEvent* event) override;
+    void mouseMoveEvent(QMouseEvent* event) override;
+    void wheelEvent(QWheelEvent* event) override;
+
+private:
+    struct Vertex { float x, y, z, r, g, b, a; };
+    struct Range { int first = 0; int count = 0; };
+    void rebuildVertices();
+    void cleanupGL();
+    void updateBounds();
+
+    QVector<PointCloudGroupData> groups_;
+    QVector<Vertex> vertices_;
+    QVector<Range> ranges_;
+    QSet<int> visibleGroups_;
+    QOpenGLShaderProgram program_;
+    QOpenGLBuffer vertexBuffer_{QOpenGLBuffer::VertexBuffer};
+    QOpenGLBuffer axesBuffer_{QOpenGLBuffer::VertexBuffer};
+    QVector3D minimum_, maximum_, center_;
+    QPoint lastMouse_;
+    float yaw_ = 25.0f;
+    float pitch_ = 18.0f;
+    float distance_ = 300.0f;
+    float pointSize_ = 2.0f;
+    bool axesVisible_ = true;
+    bool darkBackground_ = false;
+    bool initialized_ = false;
+    bool verticesDirty_ = true;
+    QString renderingError_;
+    int colorMode_ = 0;
+};

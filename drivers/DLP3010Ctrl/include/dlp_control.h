@@ -43,6 +43,22 @@ void PreparePatternProjection(void);
 /** Set target LED currents in mA; the driver converts them to DLPA3000 IDAC codes. */
 void SetLedCurrentMilliAmps(float redMa, float greenMa, float blueMa);
 
+/** Apply RGB LED current targets immediately without changing projector mode or
+ * enabling the LED outputs. The values are retained for the next projection.
+ * The caller must have initialized the command layer and acquired the I2C bus.
+ * Returns the DLPC status code, or FAIL for invalid values.
+ */
+uint32_t ApplyLedCurrentMilliAmps(float redMa, float greenMa, float blueMa);
+
+/** Update and apply one channel while retaining the other configured targets. */
+uint32_t ApplyLedCurrentChannelMilliAmps(uint8_t channel, float currentMa);
+
+/** Convert a DLPA3000 10-bit current code to mA using the DLP3010 Rlim value. */
+float LedCurrentIdacToMilliAmps(uint16_t idac);
+
+/** Convert mA to the nearest DLPA3000 10-bit current control code. */
+uint16_t LedCurrentMilliAmpsToIdac(float milliAmps);
+
 /**
  * @brief 启动图案序列一轮（需先 PreparePatternProjection）。
  */
@@ -74,6 +90,13 @@ void DisableTriggerOut2(void);
 void PrintDeviceInfo(void);
 /** Read-only timing probe; initializes and acquires the bus, then releases it. */
 bool DiagnoseDlpReads(void);
+
+/** Select a verified read transaction timing on an already acquired I2C bus.
+ * Only reads controller ID, operating mode and LED registers; no projection,
+ * trigger or LED writes. On failure restores the previous timing.
+ */
+typedef void (*DlpReadProbeLog)(const char* message, void* context);
+bool ConfigureDlpReadTiming(DlpReadProbeLog log, void* context);
 
 /** LED 电流快照，数值为 IDAC 控制值，不是 mA。valid=false 时不可使用。 */
 typedef struct DlpLedCurrentReading {

@@ -1,0 +1,39 @@
+#pragma once
+
+#include <QDialog>
+#include <QString>
+
+namespace Ui {
+class PointCloudPreviewDialog;
+}
+
+struct PointCloudLoadResult;
+template <typename T> class QFutureWatcher;
+class PointCloudViewer;
+class QComboBox;
+
+class PointCloudPreviewDialog final : public QDialog {
+    Q_OBJECT
+
+public:
+    explicit PointCloudPreviewDialog(QWidget* parent = nullptr);
+    ~PointCloudPreviewDialog() override;
+
+    void openPointCloud(const QString& path);
+
+private:
+    void choosePointCloud();
+    void updateFileInfo(const QString& path);
+    void finishPointCloudLoad();
+    void updateControlSummary();
+    void applyViewerControls();
+    void saveScreenshot();
+
+    QString loadMessage_ = QStringLiteral("未加载点云");
+    QString loadingPath_;
+    QString queuedPath_;
+    PointCloudViewer* viewer_ = nullptr;
+    QComboBox* groupCombo_ = nullptr;
+    QFutureWatcher<PointCloudLoadResult>* loadWatcher_ = nullptr;
+    Ui::PointCloudPreviewDialog* ui_ = nullptr;
+};

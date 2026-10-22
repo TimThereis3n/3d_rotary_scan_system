@@ -36,13 +36,13 @@ for i = 1:numel(folders)
             remaining, ransacIterations, planeDistanceThreshold, face+i);
         candidatePoints = remaining(candidateMask, :);
         [center, normal] = fit_plane(candidatePoints);
-        signedResidual = (candidatePoints-center)*normal;
+        signedResidual = (candidatePoints-center)*normal';
         med = median(signedResidual);
         sigma = max(1.4826*median(abs(signedResidual-med)), 1e-9);
         robustMask = abs(signedResidual-med) <= max(4*sigma, planeDistanceThreshold);
         candidatePoints = candidatePoints(robustMask, :);
         [center, normal] = fit_plane(candidatePoints);
-        signedResidual = (candidatePoints-center)*normal;
+        signedResidual = (candidatePoints-center)*normal';
         normals(face, :) = normal;
         planeRMSE(face) = sqrt(mean(signedResidual.^2));
         planeP95(face) = prctile(abs(signedResidual), 95);

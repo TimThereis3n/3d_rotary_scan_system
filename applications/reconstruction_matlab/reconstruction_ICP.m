@@ -11,15 +11,19 @@ totalTimer = tic;
 scriptDir = fileparts(mfilename('fullpath'));
 
 % @parameter inputRoot: rotary_scan directory containing group_* folders.
-inputRoot = fullfile(scriptDir, '..', 'image_saved', 'rotary_scan');
+% inputRoot = fullfile(scriptDir, '..', 'image_saved', 'rotary_scan');
+inputRoot = fullfile(scriptDir, '..', 'image_saved', 'rotary_objects','david');
 % @parameter calibrationFile: pixel-wise depth-phase calibration result.
 calibrationFile = fullfile(scriptDir, 'depth_results', 'depth_calibration.mat');
 % @parameter cameraFile: camera intrinsic and distortion calibration.
 cameraFile = fullfile(scriptDir, 'cameraParams.mat');
 % @parameter outputDir: output MAT, PLY and registration diagnostics.
 outputDir = fullfile(scriptDir, 'reconstruction_results', 'rotary_icp');
+
 % @parameter saveGroupMaps: save absolute-phase and depth PNGs for every group.
-saveGroupMaps = true;
+saveGroupMaps = false;
+% @parameter saveGroupPointClouds: save each postprocessed local point cloud as PLY.
+saveGroupPointClouds = false;
 
 % @parameter minDepthMM/maxDepthMM: accepted camera optical-axis depth range.
 minDepthMM = 300;
@@ -33,7 +37,7 @@ blockRows = 128;
 minModulation = 10;             % Reject weak fringe response in projector shadows.
 minContrast = 20;
 grayConfidence = 0.05;
-recoverGrayBoundary = false;    % Do not restore ambiguous Gray-code pixels.
+recoverGrayBoundary = true;    % restore ambiguous Gray-code pixels.
 recoveryPhaseGuard = 0.05;
 removeSaturated = true;
 saturationValue = 245;
@@ -41,17 +45,17 @@ saturationValue = 245;
 % 无标记点配准：只使用旋转台的粗略步进作为 ICP 初值。
 % 该角度不是反馈值，只用于在候选角度中搜索；实际角度由 ICP 选择。
 nominalStepDeg = 18.0;
-angleSearchHalfRangeDeg = 10.0;  % 实际步进约20°，保留±10°搜索范围
+angleSearchHalfRangeDeg = 10.0;  % 保留±10°搜索范围
 angleSearchStepDeg = 2.0;        % 粗搜索，减少ICP次数
 % 按旋转台机械结构，轴线从相机坐标看为 Y 轴。
 rotationAxis = [0, 1, 0];       % 自动选择关闭时使用的轴
 autoSelectRotationAxis = false; % 自由ICP初值比较不能标定机械转轴，默认关闭
 rotationDirection = -1;         % 旋转方向：+1 或 -1；固定方向可避免ICP选错镜像解
 anglePriorWeight = 0.20;        % 角度先验惩罚(mm/deg)，越大越信任nominalStepDeg
-maxRegistrationRMSE = 5.0;     % ICP误差上限(mm)，超过则保存诊断并停止，不强行合并
+maxRegistrationRMSE = 5.0;      % ICP误差上限(mm)，超过则保存诊断并停止，不强行合并
 maxReferenceGroupGap = 4;       % 当前组最多尝试前面4组，绕开遮挡严重的相邻组
 reuseLocalCache = true;        % 复用局部点云；原图/标定/重建参数变化时自动失效
-quality = struct('maxTranslationMM', 2000, ... % 相对变换平移上限，兼容相机原点外的旋转中心
+quality = struct('maxTranslationMM', 2000, ...      % 相对变换平移上限，兼容相机原点外的旋转中心
     'distanceMM', 5, ...                      % 判断真实重叠的最近邻距离(mm)
     'minOverlap', 0.30, ...                   % 两个方向均至少30%的点在距离阈值内
     'maxRMSE', 5, ...                         % 双向截尾欧氏距离RMSE上限(mm)
@@ -87,7 +91,7 @@ outputVoxelSizeMM = 0.2;
 % @parameter ICP controls.
 icpMaxIterations = 40;           % 快速配准；失败时再扩大范围/迭代次数
 icpInlierRatio = 0.35;           % 只用约35%%最可靠对应点，避免非重叠区域拉坏配准
-icpMetric = 'pointToPlane';       % 连续表面优先使用法向约束，减少局部错误匹配
+icpMetric = 'pointToPoint';       % 转轴约束最小二乘使用点到点残差
 showPreview = true;
 previewPointCount = 180000;
 
@@ -99,6 +103,8 @@ assert(ismember(depthMode, {'camera_z', 'near_to_far'}), ...
 if ~exist(outputDir, 'dir'), mkdir(outputDir); end
 groupMapOutputDir = fullfile(outputDir, 'group_maps');
 if saveGroupMaps && ~exist(groupMapOutputDir, 'dir'), mkdir(groupMapOutputDir); end
+groupPointCloudDir = fullfile(outputDir, 'group_pointclouds');
+if saveGroupPointClouds && ~exist(groupPointCloudDir, 'dir'), mkdir(groupPointCloudDir); end
 cacheDir = fullfile(outputDir, 'local_cache');
 if ~isfolder(cacheDir), mkdir(cacheDir); end
 cacheOptions = {minDepthMM,maxDepthMM,depthMode,minModulation,minContrast, ...
@@ -221,6 +227,12 @@ for g = 1:numel(groupDirs)
     end
     save(cacheFile, 'cacheKey', 'localPoints', '-v7.3');
     clear absolutePhase phaseValid validMask depthMap depthValid;
+    end
+    if saveGroupPointClouds
+        groupPointCloudFile = fullfile(groupPointCloudDir, ...
+            [groupName '_postprocessed_local.ply']);
+        write_binary_ply(groupPointCloudFile, single(localPoints));
+        fprintf('  postprocessed local point cloud saved: %s\n', groupPointCloudFile);
     end
     localCloud = pointCloud(single(localPoints));
     if localVoxelSizeMM > 0
@@ -360,9 +372,11 @@ result.globalT = globalT;
 result.inputRoot = inputRoot;
 result.calibrationFile = calibrationFile;
 result.cameraFile = cameraFile;
+result.groupPointCloudDir = groupPointCloudDir;
 result.qualityChecks = quality;
 result.parameters = struct('minDepthMM', minDepthMM, 'maxDepthMM', maxDepthMM, ...
     'depthMode', depthMode, 'localVoxelSizeMM', localVoxelSizeMM, ...
+    'saveGroupPointClouds', saveGroupPointClouds, ...
     'outputVoxelSizeMM', outputVoxelSizeMM, ...
     'icpMaxIterations', icpMaxIterations, ...
     'icpInlierRatio', icpInlierRatio, 'icpMetric', icpMetric, ...
@@ -414,43 +428,33 @@ function [RBest, tBest, rmseBest, stepBest, diagnostics] = marker_free_icp(sourc
     metric, inlierRatio, maxIterations, quality)
 % Use a rough open-loop step only to seed ICP; no tags or marker files.
     axis = double(axis(:)).';
-    axis = axis / max(norm(axis), eps);
+    axisNorm = norm(axis);
+    assert(isfinite(axisNorm) && axisNorm > eps, 'rotationAxis must be finite and non-zero.');
+    axis = axis / axisNorm;
     assert(direction == 1 || direction == -1, ...
         'rotationDirection must be +1 or -1.');
+    assert(strcmpi(metric, 'pointToPoint'), ...
+        'Axis-constrained ICP currently supports pointToPoint only.');
     offsets = -halfRange:stepSize:halfRange;
     candidates = direction * (nominalStep + offsets);
+    nominalSignedStep = direction * nominalStep;
+    angleBounds = sort(nominalSignedStep + [-halfRange, halfRange]);
     records = repmat(struct('seedDeg', NaN, 'rmseMM', NaN, ...
         'fittedRotationDeg', NaN, 'axisProjectedDeg', NaN, ...
+        'angleErrorDeg', NaN, ...
         'score', Inf, 'translationMM', NaN, 'overlap', NaN, ...
         'verifiedRMSE', Inf, 'errorMessage', ''), numel(candidates), 1);
     rmseBest = inf; bestScore = inf;
     RBest = eye(3); tBest = [0, 0, 0]; stepBest = NaN;
     sourcePoints = double(source.Location);
     targetPoints = double(target.Location);
-    targetCenter = mean(targetPoints, 1);
-    sourceCenter = mean(sourcePoints, 1);
     for candidateIndex = 1:numel(candidates)
         step = candidates(candidateIndex);
         records(candidateIndex).seedDeg = step;
-        R0 = axis_angle_matrix(axis, step);
-        t0 = targetCenter - sourceCenter * R0;
         try
-            initialTransform = make_rigid_transform(R0, t0);
-            [tf, ~, rmse] = pcregistericp(source, target, ...
-                'InitialTransform', initialTransform, 'Metric', metric, ...
-                'InlierRatio', inlierRatio, 'MaxIterations', maxIterations, ...
-                'Tolerance', [1e-4, 1e-4]);
-            [candidateR, candidateT] = rigid_parts(tf);
-            % Verify the row-vector convention against MATLAB itself on a few
-            % real points, before using it for quality checks or composition.
-            probe = sourcePoints(1:min(8,size(sourcePoints,1)),:);
-            expected = double(transformPointsForward(tf, probe));
-            actual = probe*candidateR + candidateT;
-            if any(~isfinite(expected(:))) || ...
-                    max(abs(actual(:)-expected(:))) > 1e-3
-                records(candidateIndex).errorMessage = 'Transform convention mismatch';
-                continue;
-            end
+            [candidateR, candidateT, rmse] = axis_constrained_icp( ...
+                sourcePoints, targetPoints, axis, step, angleBounds, ...
+                inlierRatio, maxIterations);
             records(candidateIndex).rmseMM = double(rmse);
             records(candidateIndex).translationMM = norm(candidateT);
             [verifiedRMSE, overlap, rejection] = validate_icp_candidate( ...
@@ -467,14 +471,15 @@ function [RBest, tBest, rmseBest, stepBest, diagnostics] = marker_free_icp(sourc
                 candidateR(1,3)-candidateR(3,1), candidateR(2,1)-candidateR(1,2)] / 2;
             projectedAngle = atan2d(dot(skewVector, axis), (trace(candidateR)-1)/2);
             angleError = abs(mod(projectedAngle-direction*nominalStep+180,360)-180);
-            if angleError > halfRange + 5
+            records(candidateIndex).fittedRotationDeg = fittedAngle;
+            records(candidateIndex).axisProjectedDeg = projectedAngle;
+            records(candidateIndex).angleErrorDeg = angleError;
+            records(candidateIndex).rmseMM = double(rmse);
+            if angleError > halfRange + 1e-3
                 records(candidateIndex).errorMessage = 'Fitted angle outside cumulative prior bounds';
                 continue;
             end
             score = verifiedRMSE + priorWeight * angleError;
-            records(candidateIndex).rmseMM = double(rmse);
-            records(candidateIndex).fittedRotationDeg = fittedAngle;
-            records(candidateIndex).axisProjectedDeg = projectedAngle;
             records(candidateIndex).score = score;
             if isfinite(score) && score < bestScore
                 RBest = candidateR; tBest = candidateT;
@@ -488,6 +493,75 @@ function [RBest, tBest, rmseBest, stepBest, diagnostics] = marker_free_icp(sourc
     end
     % Return Inf and diagnostic rows so other reference groups can still be tried.
     diagnostics = struct2table(records);
+end
+
+function [R, t, rmse] = axis_constrained_icp(source, target, axis, initialAngle, ...
+    angleBounds, inlierRatio, maxIterations)
+% Constrain ICP to the known turntable axis; optimize only its angle and translation.
+    axis = double(axis(:)).';
+    axisNorm = norm(axis);
+    assert(isfinite(axisNorm) && axisNorm > eps, 'rotationAxis must be finite and non-zero.');
+    axis = axis / axisNorm;
+    sourceCenter = mean(source, 1);
+    targetCenter = mean(target, 1);
+    angle = min(max(initialAngle, angleBounds(1)), angleBounds(2));
+    R = axis_angle_matrix(axis, angle);
+    t = targetCenter - sourceCenter * R;
+    rmse = inf;
+
+    for iteration = 1:maxIterations
+        moved = source * R + t;
+        [targetIndex, distances] = knnsearch(target, moved);
+        finiteMask = isfinite(distances) & targetIndex >= 1;
+        if nnz(finiteMask) < 6
+            break;
+        end
+
+        sourceIndices = find(finiteMask);
+        finiteDistances = distances(finiteMask);
+        [~, order] = sort(finiteDistances, 'ascend');
+        keepCount = min(numel(order), max(6, ceil(inlierRatio * numel(order))));
+        selected = sourceIndices(order(1:keepCount));
+        matchedTarget = target(targetIndex(selected), :);
+        matchedSource = source(selected, :);
+
+        previousAngle = angle;
+        previousTranslation = t;
+        [angle, R, t] = fit_axis_constrained_transform( ...
+            matchedSource, matchedTarget, axis, angleBounds, angle);
+        residual = matchedSource * R + t - matchedTarget;
+        rmse = sqrt(mean(sum(residual.^2, 2)));
+
+        if abs(angle - previousAngle) < 1e-3 && ...
+                norm(t - previousTranslation) < 1e-3
+            break;
+        end
+    end
+end
+
+function [angle, R, t] = fit_axis_constrained_transform(source, target, ...
+    axis, angleBounds, fallbackAngle)
+% Least-squares rigid fit with rotation restricted to a single known axis.
+    sourceCenter = mean(source, 1);
+    targetCenter = mean(target, 1);
+    source = source - sourceCenter;
+    target = target - targetCenter;
+    correlation = source' * target;
+    axisColumn = axis(:);
+    axisProjection = axisColumn * axisColumn';
+    K = [0, -axis(3), axis(2); ...
+         axis(3), 0, -axis(1); ...
+        -axis(2), axis(1), 0];
+    cosineCoefficient = sum(sum(correlation .* (eye(3) - axisProjection)));
+    sineCoefficient = sum(sum(correlation .* K));
+    if hypot(cosineCoefficient, sineCoefficient) > eps
+        angle = atan2d(sineCoefficient, cosineCoefficient);
+    else
+        angle = fallbackAngle;
+    end
+    angle = min(max(angle, angleBounds(1)), angleBounds(2));
+    R = axis_angle_matrix(axis, angle);
+    t = targetCenter - sourceCenter * R;
 end
 
 function signature = file_signature(pattern)

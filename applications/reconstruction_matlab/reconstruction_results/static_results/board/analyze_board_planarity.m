@@ -31,7 +31,7 @@ for i = 1:numel(folders)
 
     fitPoints = deterministic_sample(points, maxFitPoints);
     [center, normal] = fit_plane(fitPoints);
-    residual = (points-center)*normal;
+    residual = (points-center)*normal';
     med = median(residual);
     sigma = max(1.4826*median(abs(residual-med)), 1e-9);
     threshold = max(madMultiplier*sigma, minimumPlaneThreshold);
@@ -39,7 +39,7 @@ for i = 1:numel(folders)
     filteredPoints = points(keep, :);
 
     [center, normal] = fit_plane(deterministic_sample(filteredPoints, maxFitPoints));
-    residual = (filteredPoints-center)*normal;
+    residual = (filteredPoints-center)*normal';
     rows{i} = {folder, folders(i).name, sourceFile, rawCount, finiteCount, ...
         uniqueCount, size(filteredPoints, 1), nnz(~keep), ...
         normal(1), normal(2), normal(3), sqrt(mean(residual.^2)), ...
