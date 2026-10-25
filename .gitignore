@@ -89,3 +89,23 @@ compile_commands.json
 /.tmp_rotary_scan/
 /.matlab_pref/
 /_matlab_pref/
+
+# Maintained ARM64 bootstrap only; vendor SDKs and target artifacts stay local.
+!/3Drr-linux-arm64/.gitattributes
+!/3Drr-linux-arm64/README.md
+!/3Drr-linux-arm64/cmake/toolchains/jetson-aarch64.cmake
+!/3Drr-linux-arm64/cmake/cypress/CMakeLists.txt
+!/3Drr-linux-arm64/tests/target/cypress_smoke.c
+!/3Drr-linux-arm64/scripts/relocate-sysroot.py
+!/3Drr-linux-arm64/scripts/sync-sysroot.sh
+!/3Drr-linux-arm64/scripts/sync-reconstruction.sh
+!/3Drr-linux-arm64/scripts/build-cypress.sh
+!/3Drr-linux-arm64/scripts/build-reconstruction.sh
+!/3Drr-linux-arm64/scripts/verify-cypress.sh
+!/3Drr-linux-arm64/scripts/verify-reconstruction.sh
+/3Drr-linux-arm64/drivers/
+/3Drr-linux-arm64/dependencies/
+/3Drr-linux-arm64/sysroot/
+/3Drr-linux-arm64/build/
+/3Drr-linux-arm64/stage/
+/3Drr-linux-arm64/logs/
