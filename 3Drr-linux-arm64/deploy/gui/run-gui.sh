@@ -6,4 +6,4 @@ export LD_LIBRARY_PATH="$app_dir/lib:/opt/pylon/lib${LD_LIBRARY_PATH:+:$LD_LIBRA
 export QT_PLUGIN_PATH="$app_dir/plugins"
 export QT_QPA_PLATFORM_PLUGIN_PATH="$app_dir/plugins/platforms"
 
-exec "$app_dir/reconstruction_gui" "$@"
+exec "$app_dir/reconstruction_gui" -name org.3drr.Scanner "$@"

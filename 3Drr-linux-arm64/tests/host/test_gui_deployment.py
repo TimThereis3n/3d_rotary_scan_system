@@ -1,5 +1,6 @@
 """Exercise deployment layout and failure handling without SSH or ARM hardware."""
 import os
+import shlex
 from pathlib import Path
 import shutil
 import subprocess
@@ -32,12 +33,15 @@ class GuiDeploymentTest(unittest.TestCase):
         self.app = self.target_home / "3drr-arm64-validation/gui"
         self.tools = self.root / "tools"
         self.tools.mkdir()
+        (self.target_home / "Desktop").mkdir(parents=True)
         self.env = dict(os.environ, THREEDRR_WORK_ROOT=str(self.work),
                         THREEDRR_JETSON_TARGET="mock-jetson",
                         MOCK_TARGET_HOME=str(self.target_home),
                         MOCK_CONTACTS=str(self.root / "contacts"),
                         MOCK_EXECUTIONS=str(self.root / "executions"),
                         MOCK_RSYNC=shutil.which("rsync"))
+        self.env["XDG_DATA_HOME"] = str(self.target_home / ".local/share")
+        self.env["XDG_CONFIG_HOME"] = str(self.target_home / ".config")
         self.env["PATH"] = str(self.tools) + os.pathsep + os.environ["PATH"]
         # Only the transport and target's architecture/loader are simulated.
         # rsync itself performs the real copies into an isolated local directory.
@@ -100,6 +104,16 @@ else:
 
     def test_deploy_layout_and_verify(self):
         self.deploy()
+        artwork = ARM64_ROOT.parent / "applications/reconstruction_gui/GUI.png"
+        installed_icon = self.target_home / ".local/share/icons/hicolor/512x512/apps/org.3drr.Scanner.png"
+        self.assertEqual(installed_icon.read_bytes(), artwork.read_bytes())
+        launcher = self.target_home / ".local/share/applications/org.3drr.Scanner.desktop"
+        desktop_launcher = self.target_home / "Desktop/org.3drr.Scanner.desktop"
+        self.assertEqual(launcher.read_bytes(), desktop_launcher.read_bytes())
+        entries = dict(line.split("=", 1) for line in launcher.read_text().splitlines() if "=" in line)
+        self.assertEqual(entries["Icon"], "org.3drr.Scanner")
+        self.assertEqual(shlex.split(entries["Exec"]), [str(self.app / "run-gui.sh")])
+        self.assertTrue(os.access(desktop_launcher, os.X_OK))
         self.assertTrue((self.app / "applications/reconstruction_gui").is_dir())
         for relative, application in BACKENDS.items():
             deployed = self.app / "applications" / application / "build" / Path(relative).name

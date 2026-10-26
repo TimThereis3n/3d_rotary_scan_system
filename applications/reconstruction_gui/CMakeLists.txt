@@ -108,6 +108,11 @@ add_executable(reconstruction_gui
 if(WIN32)
     # Desktop GUI has no companion console; tests remain console executables.
     set_target_properties(reconstruction_gui PROPERTIES WIN32_EXECUTABLE TRUE)
+    enable_language(RC)
+    configure_file(app_icon.rc.in "${CMAKE_CURRENT_BINARY_DIR}/app_icon.rc" @ONLY)
+    target_sources(reconstruction_gui PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/app_icon.rc")
+    set_property(SOURCE "${CMAKE_CURRENT_BINARY_DIR}/app_icon.rc" APPEND PROPERTY
+        OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/GUI.ico")
 endif()
 
 # Reuse the acquisition system's SDK headers/libraries. Do not copy SDKs or

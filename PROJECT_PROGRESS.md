@@ -4,6 +4,28 @@
 
 项目：结构光三维重建与旋转扫描系统
 
+## 2026-10-26 Windows / Jetson 统一图标
+
+按用户指定的本地 `applications/reconstruction_gui/GUI_new.jpg`（2000×2000）生成完整画面的 `GUI.ico` 和 `GUI.png`。ICO 包含 16、24、32、48、64、128、256 像素尺寸，PNG 为 512×512；原 JPG 保留本地，不随本轮提交。
+
+本轮图标改动文件：
+
+- `applications/reconstruction_gui/GUI.ico`、`GUI.png`：统一的应用图标素材。
+- `applications/reconstruction_gui/main.cpp`：设置 Qt 全局应用图标，供窗口、任务栏及对话框使用；Linux 设置稳定的 desktop ID。
+- `applications/reconstruction_gui/app_icon.rc.in`、`CMakeLists.txt`：将同一 ICO 嵌入 Windows EXE，并声明图标依赖。
+- `3Drr-linux-arm64/deploy/gui/org.3drr.Scanner.desktop.in`、`install-gui-desktop.sh`、`run-gui.sh`：当前用户的 Jetson 桌面/应用菜单启动器、hicolor 图标安装和窗口身份匹配。
+- `3Drr-linux-arm64/scripts/deploy-gui.sh`：部署 PNG 和启动器安装文件，自动完成当前用户图标注册，不使用 sudo，不启动扫描。
+- `3Drr-linux-arm64/tests/host/test_gui_deployment.py`：扩展原部署回归，检查图标内容一致、含空格路径的启动器参数、桌面条目及可执行权限。
+- 根 `.gitignore`：仅为本轮新增维护资源和模板增加精确例外；本进度文档记录结果。
+
+验证结果：Windows VS2022 Release 与 ARM64 GUI 构建通过；Windows EXE 的 RT_GROUP_ICON/RT_ICON 七种尺寸与新 ICO 数据逐字节一致；Windows GUI CTest 7/7、主机部署回归 5/5、Jetson 六项无硬件测试通过。Windows 隐藏启动/退出及 Jetson offscreen 启动/退出通过，均未连接或移动设备。
+
+新版已部署到本次 `192.168.1.106` 的 `~/3drr-arm64-validation/gui/`。Jetson 当前用户的桌面与应用菜单 `.desktop` 均通过 desktop-file-validate；部署 PNG 与 hicolor 注册图标 SHA-256 一致。Windows 当前用户的桌面和开始菜单已创建同名快捷方式，图标取自新 EXE，已通知系统刷新图标。此前没有发现本软件的旧桌面/菜单快捷方式。
+
+日志：Windows `applications/reconstruction_gui/build/icon-update/{windows-build,windows-tests}.log`，WSL `/tmp/3drr-icon-{build,target}-20261026.log`。本轮未执行真实设备扫描，也未对仍运行的旧 GUI 强制关闭；重新打开应用后加载新图标。
+
+图标任务与先前未提交的硬件/配准改动分开处理，仅暂存本轮可明确区分的图标文件和增量；原有工作区修改继续保留。分支仍为 main，依照 AGENTS.md 不自动推送。
+
 ## 当前结论
 
 Windows 侧的采集、重建、配准、融合和 GUI 工作流已有较完整的构建与离线数据验证。WSL2 到 Jetson Orin NX 的 ARM64 交叉编译、部署和无硬件自测也已有成功记录。当前不能视为完整硬件移植验收：Jetson 上投影仪 I²C 连接失败、两个 USB 串口均未收到数据，GUI 主窗口及实时扫描尚未完成整机验证。

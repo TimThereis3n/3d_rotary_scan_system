@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Structured Light 3D Scanner
+Name[zh_CN]=结构光三维扫描工作台
+Comment=Structured light reconstruction and rotary scanning
+Exec="@APP_DIR@/run-gui.sh"
+TryExec=@APP_DIR@/run-gui.sh
+Path=@APP_DIR@
+Icon=org.3drr.Scanner
+Terminal=false
+Categories=Graphics;
+StartupNotify=true
+StartupWMClass=org.3drr.Scanner

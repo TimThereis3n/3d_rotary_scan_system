@@ -113,6 +113,10 @@ compile_commands.json
 !/3Drr-linux-arm64/deploy/gui/
 !/3Drr-linux-arm64/deploy/gui/qt.conf
 !/3Drr-linux-arm64/deploy/gui/run-gui.sh
+!/3Drr-linux-arm64/deploy/gui/org.3drr.Scanner.desktop.in
+!/3Drr-linux-arm64/deploy/gui/install-gui-desktop.sh
+!/applications/reconstruction_gui/GUI.png
+!/applications/reconstruction_gui/app_icon.rc.in
 /3Drr-linux-arm64/drivers/
 /3Drr-linux-arm64/dependencies/
 /3Drr-linux-arm64/sysroot/
