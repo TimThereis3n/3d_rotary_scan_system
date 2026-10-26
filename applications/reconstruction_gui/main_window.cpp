@@ -566,13 +566,11 @@ void MainWindow::setParameterFeedback(const QString& section, const QString& mes
 void MainWindow::syncParameterControlsToHardwarePage() {
     if (!parameterSingleExposureSpin_ || !parameterTriggerSourceCombo_) return;
     const QSignalBlocker exposureBlock(ui_->exposureSpin);
-    const QSignalBlocker modeBlock(ui_->cameraTriggerModeCombo);
     const QSignalBlocker sourceBlock(ui_->cameraTriggerSourceCombo);
     const QSignalBlocker panSpeedBlock(ui_->panForwardSpeedSpin);
     const QSignalBlocker panDurationBlock(ui_->panForwardMsSpin);
     const QSignalBlocker armOffsetBlock(ui_->armTiltOffsetSpin);
     ui_->exposureSpin->setValue(parameterSingleExposureSpin_->value());
-    ui_->cameraTriggerModeCombo->setCurrentIndex(1);
     const QString source = parameterTriggerSourceCombo_->currentText();
     for (int i = 0; i < ui_->cameraTriggerSourceCombo->count(); ++i) {
         if (ui_->cameraTriggerSourceCombo->itemText(i) == source) {
@@ -637,10 +635,8 @@ void MainWindow::applyCameraParameter(int exposureKind) {
         QStringLiteral("写入前：设备当前曝光 %1，触发源 %2。").arg(oldExposure, oldSource), true);
     {
         const QSignalBlocker exposureBlock(ui_->exposureSpin);
-        const QSignalBlocker modeBlock(ui_->cameraTriggerModeCombo);
         const QSignalBlocker sourceBlock(ui_->cameraTriggerSourceCombo);
         ui_->exposureSpin->setValue(exposure);
-        ui_->cameraTriggerModeCombo->setCurrentIndex(1);
         const int sourceIndex = ui_->cameraTriggerSourceCombo->findText(source, Qt::MatchFixedString);
         if (sourceIndex >= 0) ui_->cameraTriggerSourceCombo->setCurrentIndex(sourceIndex);
     }
