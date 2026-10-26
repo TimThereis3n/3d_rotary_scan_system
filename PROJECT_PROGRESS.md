@@ -4,6 +4,20 @@
 
 项目：结构光三维重建与旋转扫描系统
 
+## 2026-10-26 重建页排版与标题调整
+
+按用户示意图调整“重建算法”页下半区：左列上方为“数据导出配置”、下方为“终端输出”，右列“逐组处理状态”覆盖左侧两块的完整高度。左右列等宽，左列上下按相同伸展系数分配；全部 153 个原有控件及其 objectName 保留，导出选项、逐组查看按钮和扫描处理逻辑不变。页眉中文副标题文字清空并隐藏，英文标题与图标保留。
+
+本轮修改文件为 `applications/reconstruction_gui/main_window.ui`、`main_window.cpp`、`hardware_controls_test.cpp`、`main.cpp`、`resources.qrc`，以及本进度文档。截图检查还发现 Jetson 当前 Qt 部署不能解码 ICO，因此将 Qt 全局/窗口图标改用同一画面的内嵌 PNG，Windows EXE 的原生 ICO 资源保持不变。
+
+验证：Windows VS2022 Release 和 ARM64 GUI 构建通过；Windows GUI CTest 7/7、Jetson 六项无硬件测试及离屏启动通过。在 Windows 和 Jetson 上分别渲染 1360×900、1920×1080 的真实 Qt 控件截图，检查左右区域对齐、上下关系、副标题隐藏与图标可解码；确认所有原有控件名称及类型一致。
+
+开发过程中，初版布局迁移的控件提取问题已由控件集合检查发现并修正，最终重新构建通过。首次直接执行 Windows 截图测试遗漏 `QT_QPA_PLATFORM_PLUGIN_PATH`，引发用户看到的 Qt 平台插件弹窗；之后指定现有 Qt 安装的 `plugins/platforms` 路径，截图与全部测试均通过，没有重装 Qt 或修改系统环境变量。
+
+截图模式为 `hardware_controls_test --reconstruction-screenshot OUTPUT.png WIDTH HEIGHT`，Windows 离屏执行时需同时设置 `QT_QPA_PLATFORM=offscreen` 和匹配 Qt 安装的 `QT_QPA_PLATFORM_PLUGIN_PATH`。本地截图和日志保留在 `applications/reconstruction_gui/build/layout-update/`，其中 `reconstruction-*.png` 为 Windows 截图，`reconstruction-layout-*.png` 为 Jetson 截图；均不进入 Git。
+
+新版已部署到本次 Jetson `192.168.1.106` 的既有验证目录。没有连接设备、投影或移动旋转台，未运行硬件扫描；仍运行的 GUI 需退出重开才加载新布局。本轮只提交可明确区分的界面改动，之前未提交的硬件和配准源码继续保留。分支为 main，按 AGENTS.md 不自动推送。
+
 ## 2026-10-26 Windows / Jetson 统一图标
 
 按用户指定的本地 `applications/reconstruction_gui/GUI_new.jpg`（2000×2000）生成完整画面的 `GUI.ico` 和 `GUI.png`。ICO 包含 16、24、32、48、64、128、256 像素尺寸，PNG 为 512×512；原 JPG 保留本地，不随本轮提交。

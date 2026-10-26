@@ -75,7 +75,10 @@
            <string>color: #647887;</string>
           </property>
           <property name="text">
-           <string>结构光三维扫描工作台</string>
+           <string />
+          </property>
+          <property name="visible">
+           <bool>false</bool>
           </property>
          </widget>
         </item>
@@ -1563,93 +1566,6 @@
             </widget>
            </item>
            <item>
-            <layout class="QHBoxLayout" name="scanParametersLayout">
-             <property name="spacing">
-              <number>6</number>
-             </property>
-             <property name="leftMargin">
-              <number>6</number>
-             </property>
-             <property name="topMargin">
-              <number>6</number>
-             </property>
-             <property name="rightMargin">
-              <number>6</number>
-             </property>
-             <property name="bottomMargin">
-              <number>6</number>
-             </property>
-             <item>
-              <widget class="QGroupBox" name="artifactSettingsGroup">
-               <layout class="QGridLayout" name="artifactSettingsLayout">
-                <property name="spacing">
-                 <number>4</number>
-                </property>
-                <property name="leftMargin">
-                 <number>6</number>
-                </property>
-                <property name="rightMargin">
-                 <number>6</number>
-                </property>
-                <property name="topMargin">
-                 <number>6</number>
-                </property>
-                <property name="bottomMargin">
-                 <number>6</number>
-                </property>
-                <item row="0" column="0" colspan="2">
-                 <widget class="QCheckBox" name="retainCaptureImagesCheck">
-                  <property name="text">
-                   <string>保留单视角采集原图</string>
-                  </property>
-                  <property name="checked">
-                   <bool>true</bool>
-                  </property>
-                  <property name="toolTip">
-                   <string>单视角一键采集任务自动创建图像目录；取消勾选后，任务结束时删除本次采集原图。</string>
-                  </property>
-                 </widget>
-                </item>
-                <item row="1" column="0">
-                 <widget class="QCheckBox" name="saveOriginalImagesCheck">
-                  <property name="text">
-                   <string>保存多视角原始图像</string>
-                  </property>
-                 </widget>
-                </item>
-                <item row="1" column="1">
-                 <widget class="QCheckBox" name="saveDepthMapsCheck">
-                  <property name="text">
-                   <string>保存多视角相位、深度和有效掩膜</string>
-                  </property>
-                 </widget>
-                </item>
-                <item row="2" column="0">
-                 <widget class="QCheckBox" name="saveLocalPointCloudsCheck">
-                  <property name="text">
-                   <string>保存多视角后处理点云</string>
-                  </property>
-                 </widget>
-                </item>
-                <item row="2" column="1">
-                 <widget class="QCheckBox" name="saveRegistrationDiagnosticsCheck">
-                  <property name="text">
-                   <string>保存多视角配准诊断与变换</string>
-                  </property>
-                  <property name="checked">
-                   <bool>true</bool>
-                  </property>
-                 </widget>
-                </item>
-               </layout>
-               <property name="title">
-                <string>数据导出配置</string>
-               </property>
-              </widget>
-             </item>
-            </layout>
-           </item>
-           <item>
             <layout class="QHBoxLayout" name="reconstructionResultsLayout">
              <property name="spacing">
               <number>6</number>
@@ -1667,32 +1583,107 @@
               <number>6</number>
              </property>
              <item>
-              <widget class="QGroupBox" name="logGroup">
-               <property name="title">
-                <string>终端输出</string>
+              <layout class="QVBoxLayout" name="scanParametersLayout">
+               <property name="spacing">
+                <number>6</number>
                </property>
-               <layout class="QVBoxLayout" name="logLayout">
-                <item>
-                 <widget class="QPlainTextEdit" name="terminalOutput">
-                  <property name="readOnly">
-                   <bool>true</bool>
+               <item>
+                <widget class="QGroupBox" name="artifactSettingsGroup">
+                 <layout class="QGridLayout" name="artifactSettingsLayout">
+                  <property name="spacing">
+                   <number>4</number>
                   </property>
-                  <property name="maximumBlockCount">
-                   <number>5000</number>
+                  <property name="leftMargin">
+                   <number>6</number>
                   </property>
-                  <property name="placeholderText">
-                   <string>采集与重建日志将在此显示</string>
+                  <property name="rightMargin">
+                   <number>6</number>
                   </property>
-                  <property name="minimumSize">
-                   <size>
-                    <width>0</width>
-                    <height>100</height>
-                   </size>
+                  <property name="topMargin">
+                   <number>6</number>
                   </property>
-                 </widget>
-                </item>
-               </layout>
-              </widget>
+                  <property name="bottomMargin">
+                   <number>6</number>
+                  </property>
+                  <item row="0" column="0" colspan="2">
+                   <widget class="QCheckBox" name="retainCaptureImagesCheck">
+                    <property name="text">
+                     <string>保留单视角采集原图</string>
+                    </property>
+                    <property name="checked">
+                     <bool>true</bool>
+                    </property>
+                    <property name="toolTip">
+                     <string>单视角一键采集任务自动创建图像目录；取消勾选后，任务结束时删除本次采集原图。</string>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="1" column="0">
+                   <widget class="QCheckBox" name="saveOriginalImagesCheck">
+                    <property name="text">
+                     <string>保存多视角原始图像</string>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="1" column="1">
+                   <widget class="QCheckBox" name="saveDepthMapsCheck">
+                    <property name="text">
+                     <string>保存多视角相位、深度和有效掩膜</string>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="2" column="0">
+                   <widget class="QCheckBox" name="saveLocalPointCloudsCheck">
+                    <property name="text">
+                     <string>保存多视角后处理点云</string>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="2" column="1">
+                   <widget class="QCheckBox" name="saveRegistrationDiagnosticsCheck">
+                    <property name="text">
+                     <string>保存多视角配准诊断与变换</string>
+                    </property>
+                    <property name="checked">
+                     <bool>true</bool>
+                    </property>
+                   </widget>
+                  </item>
+                 </layout>
+                 <property name="title">
+                  <string>数据导出配置</string>
+                 </property>
+                </widget>
+               </item>
+               <item>
+                <widget class="QGroupBox" name="logGroup">
+                 <property name="title">
+                  <string>终端输出</string>
+                 </property>
+                 <layout class="QVBoxLayout" name="logLayout">
+                  <item>
+                   <widget class="QPlainTextEdit" name="terminalOutput">
+                    <property name="readOnly">
+                     <bool>true</bool>
+                    </property>
+                    <property name="maximumBlockCount">
+                     <number>5000</number>
+                    </property>
+                    <property name="placeholderText">
+                     <string>采集与重建日志将在此显示</string>
+                    </property>
+                    <property name="minimumSize">
+                     <size>
+                      <width>0</width>
+                      <height>100</height>
+                     </size>
+                    </property>
+                   </widget>
+                  </item>
+                 </layout>
+                </widget>
+               </item>
+              </layout>
              </item>
              <item>
               <widget class="QGroupBox" name="groupStatusGroup">

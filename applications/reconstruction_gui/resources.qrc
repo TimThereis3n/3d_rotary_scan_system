@@ -1,5 +1,6 @@
 <RCC>
  <qresource prefix="/icons">
   <file alias="GUI.ico">GUI.ico</file>
+  <file alias="GUI.png">GUI.png</file>
  </qresource>
 </RCC>

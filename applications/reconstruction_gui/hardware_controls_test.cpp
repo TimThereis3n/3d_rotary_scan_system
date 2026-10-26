@@ -11,6 +11,7 @@
 #include <QGridLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
+#include <QIcon>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
@@ -110,8 +111,8 @@ int main(int argc, char *argv[]) {
         auto *icpWriteStatus = window.findChild<QLabel *>("icpWriteStatus");
         check(pages && pages->count() == 3 && pages->tabText(2) == QStringLiteral("参数配置"),
               "parameter configuration is a separate third page");
-        check(resultsLayout && resultsLayout->stretch(1) > resultsLayout->stretch(0),
-              "group status area expands into the freed reconstruction-parameter space");
+        check(resultsLayout && resultsLayout->stretch(1) == resultsLayout->stretch(0),
+              "reconstruction results use two equally sized columns");
         bool duplicateReconstructionParameters = false;
         for (auto *group : window.findChildren<QGroupBox *>())
             duplicateReconstructionParameters |= group->title() == QStringLiteral("重建与融合参数");
@@ -293,6 +294,28 @@ int main(int argc, char *argv[]) {
               "channel writes are disabled while projection is active");
         emit backend->projectorProjectionState(false);
         ledDialog->hide();
+        if (argc >= 3 && QString::fromLocal8Bit(argv[1]) == QStringLiteral("--reconstruction-screenshot")) {
+            emit backend->projectorState(false, false);
+            window.resize(argc >= 4 ? QString::fromLocal8Bit(argv[3]).toInt() : 1360,
+                          argc >= 5 ? QString::fromLocal8Bit(argv[4]).toInt() : 900);
+            pages->setCurrentIndex(1);
+            window.show();
+            app.processEvents();
+            auto *logGroup = window.findChild<QGroupBox *>("logGroup");
+            auto *statusGroup = window.findChild<QGroupBox *>("groupStatusGroup");
+            auto *subtitle = window.findChild<QLabel *>("subtitleLabel");
+            check(logGroup && statusGroup && subtitle, "reconstruction layout controls exist");
+            const QRect exports(exportGroup->mapTo(&window, QPoint()), exportGroup->size());
+            const QRect logs(logGroup->mapTo(&window, QPoint()), logGroup->size());
+            const QRect status(statusGroup->mapTo(&window, QPoint()), statusGroup->size());
+            check(exports.bottom() < logs.top() && exports.left() == logs.left(),
+                  "export settings appear above the terminal in the left column");
+            check(status.left() > exports.right() && status.top() == exports.top() && status.bottom() == logs.bottom(),
+                  "group status fills the right column across both left panels");
+            check(subtitle->isHidden() && subtitle->text().isEmpty(), "Chinese header subtitle is removed");
+            check(!window.windowIcon().pixmap(40, 40).isNull(), "application icon is decodable on the target platform");
+            check(window.grab().save(QString::fromLocal8Bit(argv[2])), "reconstruction layout screenshot");
+        }
         if (argc >= 3 && QString::fromLocal8Bit(argv[1]) == QStringLiteral("--screenshot")) {
             const int width = argc >= 5 ? QString::fromLocal8Bit(argv[4]).toInt() : 1360;
             const int height = argc >= 6 ? QString::fromLocal8Bit(argv[5]).toInt() : 900;
