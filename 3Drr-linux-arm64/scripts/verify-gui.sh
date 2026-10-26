@@ -16,7 +16,11 @@ export QT_QPA_PLATFORM=offscreen
 test "$(uname -m)" = aarch64
 for binary in reconstruction_gui point_cloud_preview_test task_paths_test \
     camera_parameters_test hardware_protocol_test hardware_controls_test \
-    dlp_read_timing_test; do
+    dlp_read_timing_test \
+    applications/reconstruction_cpp/build/ICP_reconstruction \
+    applications/static_scan/build/static_scan \
+    applications/rotary_scan/build/rotary_scan \
+    applications/rotary_scan/build/online_scan; do
     path="$app_dir/$binary"
     test -x "$path"
     printf '\n[ldd] %s\n' "$binary"
@@ -27,6 +31,9 @@ for binary in reconstruction_gui point_cloud_preview_test task_paths_test \
         exit 1
     fi
 done
+
+# These directories are also the GUI's project-root discovery markers.
+test -d "$app_dir/applications/reconstruction_gui"
 
 for plugin in "$app_dir/plugins/platforms/libqxcb.so" \
     "$app_dir/plugins/platforms/libqoffscreen.so"; do

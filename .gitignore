@@ -69,6 +69,7 @@ compile_commands.json
 !/drivers/*/CMakeLists.txt
 !/drivers/*/Sample/*.cpp
 !/drivers/CAMERACtrl/include/camera.h
+!/drivers/CAMERACtrl/include/pylon_camera_compat.h
 !/drivers/CAMERACtrl/src/camera.cpp
 !/drivers/PLATFORMCtrl/include/platform.h
 !/drivers/PLATFORMCtrl/src/platform.cpp
@@ -96,6 +97,7 @@ compile_commands.json
 !/3Drr-linux-arm64/cmake/toolchains/jetson-aarch64.cmake
 !/3Drr-linux-arm64/cmake/cypress/CMakeLists.txt
 !/3Drr-linux-arm64/tests/target/cypress_smoke.c
+!/3Drr-linux-arm64/tests/host/test_gui_deployment.py
 !/3Drr-linux-arm64/scripts/relocate-sysroot.py
 !/3Drr-linux-arm64/scripts/sync-sysroot.sh
 !/3Drr-linux-arm64/scripts/sync-reconstruction.sh

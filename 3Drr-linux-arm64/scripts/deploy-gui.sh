@@ -15,6 +15,28 @@ test -f "$qt_root/plugins/platforms/libqxcb.so"
 test -f "$qt_root/plugins/platforms/libqoffscreen.so"
 test -f "$cypress_lib/libcyusbserial.so.1.0.0"
 
+# The GUI and online launcher resolve backends relative to applications/.
+# Validate every executable before making any changes on the target.
+gui_binaries=(
+    reconstruction_gui point_cloud_preview_test task_paths_test
+    camera_parameters_test hardware_protocol_test hardware_controls_test
+    dlp_read_timing_test
+)
+for binary in "${gui_binaries[@]}"; do
+    test -x "$build_dir/$binary"
+    aarch64-linux-gnu-readelf -h "$build_dir/$binary" | grep -q 'Machine:.*AArch64'
+done
+backend_paths=(
+    "static_scan/static_scan"
+    "rotary_scan/rotary_scan"
+    "rotary_scan/online_scan"
+    "reconstruction/ICP_reconstruction"
+)
+for relative in "${backend_paths[@]}"; do
+    test -x "$work_root/build/$relative"
+    aarch64-linux-gnu-readelf -h "$work_root/build/$relative" | grep -q 'Machine:.*AArch64'
+done
+
 target_home="$(ssh -o BatchMode=yes "$target" 'printf %s "$HOME"')"
 target_dir="$target_home/3drr-arm64-validation/gui"
 ssh -o BatchMode=yes "$target" "mkdir -p '$target_dir/lib' '$target_dir/plugins/platforms' '$target_dir/plugins/xcbglintegrations'"
@@ -27,6 +49,22 @@ rsync -a -- "$build_dir/reconstruction_gui" \
     "$build_dir/hardware_controls_test" \
     "$build_dir/dlp_read_timing_test" \
     "$target:$target_dir/"
+
+ssh -o BatchMode=yes "$target" bash -s -- "$target_dir" <<'REMOTE'
+set -euo pipefail
+app_dir="$1"
+mkdir -p "$app_dir/applications/reconstruction_gui" \
+    "$app_dir/applications/reconstruction_cpp/build" \
+    "$app_dir/applications/static_scan/build" \
+    "$app_dir/applications/rotary_scan/build"
+REMOTE
+rsync -a -- "$work_root/build/reconstruction/ICP_reconstruction" \
+    "$target:$target_dir/applications/reconstruction_cpp/build/"
+rsync -a -- "$work_root/build/static_scan/static_scan" \
+    "$target:$target_dir/applications/static_scan/build/"
+rsync -a -- "$work_root/build/rotary_scan/rotary_scan" \
+    "$work_root/build/rotary_scan/online_scan" \
+    "$target:$target_dir/applications/rotary_scan/build/"
 rsync -a -- "$qt_root"/lib/libQt6*.so* "$target:$target_dir/lib/"
 rsync -a -- "$cypress_lib"/libcyusbserial.so* "$target:$target_dir/lib/"
 rsync -a -- "$qt_root/plugins/platforms/libqxcb.so" \

@@ -41,7 +41,49 @@ Windows 侧的采集、重建、配准、融合和 GUI 工作流已有较完整�
 
 上述内容仍处于工作区状态。虽然 ARM64 README 已记录交叉编译和板端自测成功，但交接者应针对**当前源码状态**重跑适用构建和测试，再将其作为发布基线。实时窗口在 Jetson 图形会话下打开、随扫描更新及长时间运行性能尚无完整实机验收记录。
 
-交接风险：`drivers/CAMERACtrl/include/pylon_camera_compat.h` 被根目录 `.gitignore` 的全局忽略规则排除，目前只存在于本机且未跟踪；相机源码已引用它。若不先明确纳入版本管理，干净检出缺少该头文件，Linux/Windows 相机驱动构建都可能失败。
+兼容头文件保护：本轮已为 `drivers/CAMERACtrl/include/pylon_camera_compat.h` 增加精确的 `.gitignore` 例外，使其能够出现在 Git 未跟踪文件列表中。该头文件属于进入任务时已有的本地内容，依照 AGENTS.md 不随本轮自动提交；仍需与其他既有 Linux 兼容改动一起审查入库。在此之前，干净检出缺少该文件的风险尚未完全消除。
+
+## 2026-10-26 本轮继续推进
+
+本轮保留了进入任务时已有的全部源码修改、未跟踪脚本、报告和实验数据，没有修改 ICP、重建、采集协议或 GUI 业务逻辑。
+
+修复 `scripts/deploy-gui.sh` 只部署 GUI、缺少任务后端的问题。部署包现在按 GUI 和 Linux online_scan 的路径查找规则放置四个后端：
+
+~~~text
+~/3drr-arm64-validation/gui/
+  applications/reconstruction_gui/              GUI 根目录识别标记
+  applications/reconstruction_cpp/build/ICP_reconstruction
+  applications/static_scan/build/static_scan
+  applications/rotary_scan/build/{rotary_scan,online_scan}
+~~~
+
+部署前检查 GUI、六个测试程序和四个后端是否可执行、是否为 AArch64；缺少程序或架构不符时在 SSH 连接前退出。`verify-gui.sh` 同时检查四个后端的动态依赖，并保留原有六项无硬件测试。此脚本不启动采集、投影或运动。标定 MAT、相机 YAML、SDK 和实验数据不随包自动复制，实际重建前需在 GUI 中选择目标板上的有效标定文件。
+
+实际执行的验证：
+
+| 验证 | 本轮结果 |
+| --- | --- |
+| WSL ARM64 `build-reconstruction.sh` | 重新配置与增量构建通过，ELF 架构检查通过 |
+| WSL ARM64 `build-gui.sh` | 重新配置与增量构建通过，GUI 与六个测试目标架构检查通过 |
+| WSL ARM64 `build-scanners.sh` | 静态/旋转/在线扫描重新配置与增量构建通过，三个目标架构检查通过 |
+| Windows MSVC x64 Release | 重建、GUI、相机驱动、static_scan、rotary_scan、online_scan 构建通过 |
+| Windows 重建 CTest | 3/3 通过：队列、合成配准、扫描恢复 |
+| Windows GUI CTest | 7/7 通过，含 5 项 CLI 测试、控件测试和真实 OpenGL 渲染测试 |
+| 部署脚本 `bash -n` | 两个修改脚本通过 |
+| 主机部署回归测试 | 5/5 通过；模拟 SSH/目标架构/动态加载器，使用真实 rsync 复制到隔离临时目录；覆盖目录布局、缺少后端、缺少 GUI 测试、错误架构及后端缺库拒绝 |
+| Jetson SSH | 别名 `jetson` 连接返回 `No route to host`，未进行本轮板端部署或自测 |
+
+Windows GUI 和静态采集首次在受限环境以并行 MSBuild 构建时持续无输出，已仅停止本轮对应进程及其子进程；在受限环境外沿用相同 VS2022 配置、以单进程构建重试成功。没有更换编译器、Qt、PCL 或 SDK。重建构建仍有现有 PCL/索引类型转换警告，未为消除警告修改算法。
+
+Windows 日志保留在对应应用的忽略目录 `build/` 下：`build-current-20261026.log`、GUI/静态采集的 `build-current-retry-20261026.log`，以及 GUI/重建的 `ctest-current-20261026.log`。WSL 构建日志为 `/tmp/3drr-{reconstruction,gui,scanners}-20261026.log`，属于临时本地记录，不进入 Git。
+
+主机部署测试可在 WSL 仓库根目录复现：
+
+~~~bash
+python3 3Drr-linux-arm64/tests/host/test_gui_deployment.py
+~~~
+
+本轮没有重放真实图像、没有在 Jetson 执行新二进制，也没有验证 Jetson 图形会话、DLP I²C、串口接收或真实扫描。当前下一步是恢复 `jetson` SSH 连通性，再执行现有构建/部署/板端验证脚本并检查图形会话，之后按下文顺序排查硬件。
 
 ## Jetson 硬件现状与未解决问题
 
@@ -63,8 +105,8 @@ Jetson IP 会随网络变化。当前脚本通过 WSL SSH 主机别名 `jetson` 
 3. 在 Jetson 图形会话运行 `~/3drr-arm64-validation/gui/run-gui.sh`，确认 Qt SerialPort 等动态依赖、主窗口启动和点云预览窗口更新。不要在 x86_64 WSL 执行 ARM64 二进制。
 4. 分别排查 DLP I²C 和 CP210x 串口；先做只读/接收验证，再进行投影输出或短时运动。取得完整日志后再修改驱动或协议参数。
 5. 硬件基础链路通过后，做小组数在线扫描，再做完整旋转扫描；检查 `pipeline_run.json`、`scan_run.json`、注册状态、实时/最终 PLY、点数与耗时。最后再评估 Jetson CPU/内存负载和 GUI 刷新频率。
-6. Git 当前在 `main`。本次整理前，本机相对 `origin/main` 超前 3 个提交（`8809bb3`、`9172760`、`1d799cc`）；工作区另有未提交源码和本地报告/结果。`pylon_camera_compat.h` 也未跟踪且被忽略。项目 [AGENTS.md](AGENTS.md) 禁止自动推送 `main`；提交或推送前先按该文件重新核对分支、差异、提交范围和远程状态。
+6. Git 当前在 `main`。本轮开始时，本机相对本地记录的 `origin/main` 超前 4 个提交（`8809bb3`、`9172760`、`1d799cc`、`c718da0`），没有通过 fetch 确认远端最新状态；工作区另有未提交源码和本地报告/结果。本轮只提交忽略规则、部署修复、对应测试和本进度文档，已有兼容头文件及其他既有修改继续保留在工作区。项目 [AGENTS.md](AGENTS.md) 禁止自动推送 `main`；需先建立或切换到已确认的个人开发分支，再核对远程状态。
 
 ## 验证边界
 
-本次只核对仓库文档、Git 状态和已有测试记录，并新增本进度文档；没有编译、启动 GUI、运行测试程序或连接 Jetson 硬件。本文中的测试结论均引用已有报告，硬件现状来自用户反馈。继续开发时应以最新实测日志和当前 `git status` 更新本文。
+最初整理本文件时只核对了仓库文档、Git 状态和已有测试记录。2026-10-26 的后续实际构建与测试范围以上方“本轮继续推进”为准；之前章节中的历史验证仍引用已有报告，硬件现状来自用户反馈。构建和合成测试通过不等于真实配准质量或硬件整机验收通过。继续开发时应以最新实测日志和当前 `git status` 更新本文。
