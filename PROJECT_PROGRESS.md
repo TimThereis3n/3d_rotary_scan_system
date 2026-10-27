@@ -4,6 +4,32 @@
 
 项目：结构光三维重建与旋转扫描系统
 
+## 2026-10-27 CUDA 相位解码与重建缓存加速
+
+按用户要求开始利用 Jetson GPU。保留现有采集、运动、深度/点云滤波、ICP、位姿与融合算法；本轮新增可选 CUDA 18 帧 Mono8 相位/Gray 码解码，包含原有饱和、置信度、边界恢复及光学质量判断。CMake 默认仍不要求 CUDA；启用后运行时 `--reconstruction-backend auto|cpu|cuda` 默认 auto，有可用 GPU 时选 CUDA，无可见 GPU 时回退 CPU，显式要求 CUDA 则在不可用时报错，分配/内核执行失败不会静默吞掉。
+
+原 CPU 解码保留为对照。CUDA 使用由相同 CPU 运算生成、进程内复用的有限 Mono8 差值/Gray 索引查表，避免 CUDA/libm 末位误差使点跨越体素边界；没有启用 fast math、降低精度或放宽质量阈值。标定数据在每个 reader 中缓存，相机射线按有效像素惰性缓存、相机内参/畸变变化时失效；`--no-reconstruction-cache` 可恢复流式标定及逐点射线计算进行对照。4096×3000 时标定缓存约 246 MiB、射线约 94 MiB，CUDA 查表约 66 MiB 并保留 CPU 源副本，另有图像和工作缓冲。
+
+每组新增 `[Timing]` 日志及输出目录下的 `reconstruction_timings.csv`，分开记录读图、其他相位工作、CUDA 启动/同步区间、标定/深度计算、深度滤波、投影、验证数据导出、点云滤波及函数总耗时。其他相位工作包含打包、查表初始化、分配、传输及可选质量图导出；CUDA 区间嵌套在其中，不能重复相加。首组包含惰性初始化；排队、函数外的图像/点云导出、ICP、融合等仍以流水线报告为准。GUI 原“耗时”列的混合计时逻辑未改。
+
+在同一 Jetson Orin NX、CUDA 12.6、现有 OpenCV/PCL/HDF5 和标定上，以现有大卫数据的 group_001、group_007、group_013 进行离线对照，没有连接或移动设备。原部署后端、CPU 无缓存、新 CPU 缓存、CUDA 缓存四种模式下，三组相位/深度有效掩膜和 float32 数组、原始点坐标、最终滤波 PLY 均与原后端一致；滤波后点数分别为 106751、95667、109954。初版直接使用 GPU 数学函数时发现过一个点的体素归属差异，已通过上述 CPU 等价查表修正，最终对照不存在该差异。
+
+三轮顺序回放，关闭原图、深度图、验证数据和点云导出，使用已预热的系统文件缓存，包含首组初始化：
+
+| 模式 | 平均单组重建函数耗时 | 三组平均进程墙钟耗时 |
+| --- | --- | --- |
+| CPU，流式标定、无射线缓存 | 3.398 秒 | 10.224 秒 |
+| CPU，标定/射线缓存 | 2.643 秒 | 7.970 秒 |
+| CUDA 相位解码，标定/射线缓存 | 1.701 秒 | 5.195 秒 |
+
+本轮代表性数据的单组重建约提速 2 倍，不等于新的 24 组整机扫描加速倍数；并行采集/配准下的争用和完整扫描耗时尚需用户下一次实扫确认。当前 GPU 解码以外的标定深度计算、滤波及配准仍在 CPU 上，未宣称全部 CUDA 化。
+
+验证：最终 Windows VS2022 Release 构建及原 3 项 CTest 通过；最终 Jetson 原生 CUDA Release 构建及 4 项 CTest 通过，新增测试覆盖 CPU/CUDA 相位精确一致、质量门限、Gray 恢复、饱和、随机输入及不整除线程块。离线单组流水线工作线程自动选择 CUDA 通过；隐藏 GPU 的 auto 模式回退 CPU、显式 cuda 模式拒绝通过，两种成功路径的点云 SHA-256 均与原后端一致。修改的 Bash 构建脚本语法检查通过。未执行新的真实硬件扫描或标准件精度验收。
+
+已确认既有扫描后端空闲，原子更新 Jetson `~/3drr-arm64-validation/gui/applications/reconstruction_cpp/build/ICP_reconstruction`，旧版备份为同目录 `ICP_reconstruction.before-cuda-20261027_162720`。构建和部署文件 SHA-256 均为 `4009a85cba3fc55e491532e3da56c9970c729be645c041adf43d0575e0df4086`；正式路径下的 GPU 差异自测通过。GUI 下次启动任务即可调用新版，无需重启 GUI。后续普通 CPU 交叉构建/部署仍可能覆盖该程序，应核对 CSV 的 backend 列。
+
+实际维护文件：`applications/reconstruction_cpp/{ICP_reconstruction.cpp,cuda_phase.h,cuda_phase.cu,CMakeLists.txt,CUDA_ACCELERATION.md}`、`3Drr-linux-arm64/scripts/build-reconstruction.sh`（同步 .cu）、根 `.gitignore` 精确例外及本进度文档。构建、三轮计时、原始对照产物和部署脚本留在板端 `~/3drr-arm64-validation/cuda-validation/` 与本地 `applications/reconstruction_gui/build/cuda-update/`，不提交数据、SDK 或二进制。只提交本任务可明确区分的增量；其他既有修改保留，main 按 AGENTS.md 不自动推送。
+
 ## 2026-10-27 Jetson 首次完整 24 组硬件扫描结果核查
 
 用户确认串口修复后已进入采集/重建，随后完成一键多视角扫描。本轮通过 SSH 只读检查 Jetson `~/3drr-arm64-validation/gui/applications/reconstruction_gui/once_rotary/` 中的点云、JSON/CSV 报告及 `采集配准1.png`、`采集配准2.png`，没有再次启动采集、投影或旋转台运动，没有修改算法或界面代码。

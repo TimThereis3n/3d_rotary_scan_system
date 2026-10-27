@@ -2,6 +2,9 @@
 #include "../capture_completion.h"
 #include "pipeline_queue.h"
 #include "pipeline_tests.h"
+#if RECONSTRUCTION_HAS_CUDA
+#include "cuda_phase.h"
+#endif
 
 #include <hdf5.h>
 
@@ -54,6 +57,20 @@ namespace {
 constexpr float kPi = 3.14159265358979323846f;
 constexpr int kExpectedBits = 6;
 
+// Selected once before workers start; the original CPU path remains an oracle.
+std::string reconstructionBackend = "auto";
+bool reconstructionCache = true;
+fs::path reconstructionTimingDirectory;
+struct PhaseTiming {
+    double readSeconds = 0, kernelSeconds = 0;
+    std::string backend = "cpu";
+};
+thread_local PhaseTiming phaseTiming;
+using ReconstructionClock = std::chrono::steady_clock;
+double elapsedSeconds(ReconstructionClock::time_point start) {
+    return std::chrono::duration<double>(ReconstructionClock::now() - start).count();
+}
+
 // Per-group artifact export switches. These are independent: set any one to
 // false to stop exporting that artifact type without changing reconstruction.
 // Depth-map export includes phase, depth, validity, and optical-quality maps.
@@ -74,6 +91,8 @@ struct CameraCalibration {
     std::array<float, 3> radial{{0.0f, 0.0f, 0.0f}};
     std::array<float, 2> tangential{{0.0f, 0.0f}};
 };
+
+std::array<float, 2> normalizedRay(int matlabRow, int matlabColumn, const CameraCalibration& camera);
 
 struct DepthOptions {
     bool enabled = true;
@@ -222,7 +241,30 @@ public:
         return block;
     }
 
+    const Block& cachedColumns() {
+        if (!cachedColumns_) cachedColumns_ = readColumns(0, width_);
+        return *cachedColumns_;
+    }
+
+    void prepareRays(const CameraCalibration& camera) {
+        if (!rayCamera_ || rayCamera_->K != camera.K || rayCamera_->radial != camera.radial ||
+            rayCamera_->tangential != camera.tangential) {
+            rayCamera_ = camera;
+            cameraRays_.assign(static_cast<std::size_t>(height_) * width_,
+                {{std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::quiet_NaN()}});
+        }
+    }
+
+    std::array<float, 2> cachedRay(int row, int col, const CameraCalibration& camera) {
+        auto& ray = cameraRays_[static_cast<std::size_t>(row) * width_ + col];
+        if (!std::isfinite(ray[0])) ray = normalizedRay(row + 1, col + 1, camera);
+        return ray;
+    }
+
 private:
+    std::optional<Block> cachedColumns_;
+    std::optional<CameraCalibration> rayCamera_;
+    std::vector<std::array<float, 2>> cameraRays_;
     void validateCompletion() {
         HidHandle dataset(H5Dopen2(file_.get(), "/info/completed", H5P_DEFAULT), H5Dclose);
         std::uint8_t completed = 0;
@@ -370,6 +412,7 @@ CameraCalibration loadCameraCalibration(const fs::path& fileName, int expectedWi
 }
 
 cv::Mat readGrayImage(const fs::path& folder, const std::string& name, int height, int width) {
+    const auto readStarted = ReconstructionClock::now();
     const fs::path fileName = folder / name;
     if (!fs::is_regular_file(fileName)) {
         throw std::runtime_error("Missing image: " + fileName.string());
@@ -381,6 +424,7 @@ cv::Mat readGrayImage(const fs::path& folder, const std::string& name, int heigh
     if (image.rows != height || image.cols != width || image.type() != CV_8UC1) {
         throw std::runtime_error("Image dimensions/type do not match calibration: " + fileName.string());
     }
+    phaseTiming.readSeconds += elapsedSeconds(readStarted);
     return image;
 }
 
@@ -394,7 +438,7 @@ void includeUnsaturated(const cv::Mat& image, cv::Mat& saturationMask, int thres
     }
 }
 
-cv::Mat decodeGroupPhase(const fs::path& folder, int height, int width,
+cv::Mat decodeGroupPhaseCpu(const fs::path& folder, int height, int width,
                          float minModulation = 8.0f, float minContrast = 20.0f,
                          float grayConfidence = 0.05f, bool recoverGrayBoundary = true,
                          float recoveryPhaseGuard = 0.05f, bool removeSaturated = true,
@@ -624,6 +668,117 @@ cv::Mat decodeGroupPhase(const fs::path& folder, int height, int width,
     return phase;
 }
 
+#if RECONSTRUCTION_HAS_CUDA
+const std::vector<float>& cudaPhaseLookup() {
+    // Mono8 differences have only 511*511 possibilities. Evaluate all 64
+    // unwrapped phases with the CPU oracle's math/rounding once, then reuse on
+    // GPU. This avoids tiny libm/CUDA differences changing voxel membership.
+    static const auto table = [] {
+        constexpr std::size_t pairs = 511u * 511u;
+        const float twoPi = 2.0f * kPi;
+        std::vector<float> values(66u * pairs);
+        for (int numerator = -255; numerator <= 255; ++numerator) {
+            for (int denominator = -255; denominator <= 255; ++denominator) {
+                const auto i = static_cast<std::size_t>(numerator + 255) * 511u + denominator + 255;
+                float wrapped = std::atan2(static_cast<float>(numerator), static_cast<float>(denominator));
+                if (wrapped < 0.0f) wrapped += twoPi;
+                if (wrapped >= twoPi) wrapped -= twoPi;
+                values[i] = wrapped;
+                values[pairs + i] = 0.5f * std::hypot(static_cast<float>(numerator), static_cast<float>(denominator));
+            }
+        }
+        for (int index = 0; index < 64; ++index) {
+            const float halfCenter = (static_cast<float>(index) + 0.5f) * 0.5f;
+            for (std::size_t i = 0; i < pairs; ++i) {
+                const float fraction = values[i] / twoPi;
+                const int period = static_cast<int>(std::round(halfCenter - fraction));
+                values[(2u + index) * pairs + i] = values[i] + twoPi * static_cast<float>(period);
+            }
+        }
+        return values;
+    }();
+    return table;
+}
+#endif
+
+cv::Mat decodeGroupPhase(const fs::path& folder, int height, int width,
+                         float minModulation = 8.0f, float minContrast = 20.0f,
+                         float grayConfidence = 0.05f, bool recoverGrayBoundary = true,
+                         float recoveryPhaseGuard = 0.05f, bool removeSaturated = true,
+                         int saturationValue = 245, bool opticalQuality = true,
+                         const fs::path& qualityDirectory = {}) {
+    phaseTiming = PhaseTiming{};
+#if RECONSTRUCTION_HAS_CUDA
+    thread_local std::optional<std::pair<bool, std::string>> availability;
+    if (reconstructionBackend != "cpu" && !availability) {
+        std::string reason;
+        const bool available = recon::cudaPhaseAvailable(reason);
+        availability = std::make_pair(available, reason);
+    }
+    if (reconstructionBackend == "cuda" && !availability->first)
+        throw std::runtime_error("CUDA phase requested but unavailable: " + availability->second);
+    if (reconstructionBackend != "cpu" && availability->first) {
+        const auto pixels = static_cast<std::size_t>(height) * width;
+        if (height <= 0 || width <= 0 || pixels > std::numeric_limits<std::size_t>::max() / 18)
+            throw std::runtime_error("Invalid CUDA image dimensions");
+        std::vector<std::uint8_t> images(18 * pixels);
+        std::vector<std::string> names{"PS1.bmp", "PS2.bmp", "PS3.bmp", "PS4.bmp", "black.bmp", "white.bmp"};
+        for (int bit = 1; bit <= kExpectedBits; ++bit) {
+            names.push_back("GC" + std::to_string(bit) + ".bmp");
+            names.push_back("GC" + std::to_string(bit) + "_inv.bmp");
+        }
+        for (std::size_t i = 0; i < names.size(); ++i) {
+            const auto image = readGrayImage(folder, names[i], height, width);
+            for (int row = 0; row < height; ++row)
+                std::copy_n(image.ptr<std::uint8_t>(row), width,
+                    images.data() + i * pixels + static_cast<std::size_t>(row) * width);
+        }
+        recon::PhaseParameters parameters;
+        parameters.minModulation = minModulation; parameters.minContrast = minContrast;
+        parameters.grayConfidence = grayConfidence; parameters.recoverGrayBoundary = recoverGrayBoundary;
+        parameters.recoveryPhaseGuard = recoveryPhaseGuard; parameters.removeSaturated = removeSaturated;
+        parameters.saturationValue = saturationValue; parameters.opticalQuality = opticalQuality;
+        thread_local recon::CudaPhaseDecoder decoder;
+        auto decoded = decoder.decode(images, pixels, parameters, !qualityDirectory.empty(), cudaPhaseLookup());
+        phaseTiming.backend = "cuda";
+        phaseTiming.kernelSeconds = decoded.kernelSeconds;
+        cv::Mat phase = cv::Mat(height, width, CV_32F, decoded.phase.data()).clone();
+        std::cout << "  phase valid: " << decoded.validCount << " / " << pixels
+                  << "; optical gate rejected=" << decoded.opticalRejected << "\n"
+                  << "  CUDA phase: upload=" << decoded.uploadSeconds << ", kernel=" << decoded.kernelSeconds
+                  << ", download=" << decoded.downloadSeconds << " s\n";
+        if (!qualityDirectory.empty()) {
+            fs::create_directories(qualityDirectory);
+            cv::Mat amplitude(height, width, CV_32F, decoded.metrics.data());
+            cv::Mat closure(height, width, CV_32F, decoded.metrics.data() + pixels);
+            cv::Mat contrast(height, width, CV_32F, decoded.metrics.data() + 2 * pixels);
+            const auto saveMetric = [&](const char* name, const cv::Mat& metric, double scale) {
+                cv::Mat encoded; metric.convertTo(encoded, CV_16U, scale);
+                if (!cv::imwrite((qualityDirectory / name).string(), encoded))
+                    throw std::runtime_error("Failed writing CUDA optical quality map");
+            };
+            saveMetric("modulation_x100.png", amplitude, 100.0);
+            cv::Mat ratio; cv::max(contrast, 1.0, ratio); cv::divide(2.0 * amplitude, ratio, ratio);
+            saveMetric("normalized_modulation_x10000.png", ratio, 10000.0);
+            saveMetric("four_step_closure_x10000.png", closure, 10000.0);
+            if (!cv::imwrite((qualityDirectory / "optical_rejection_bits.png").string(),
+                cv::Mat(height, width, CV_8U, decoded.rejectionBits.data())))
+                throw std::runtime_error("Failed writing CUDA optical rejection map");
+            std::ofstream report(qualityDirectory / "optical_quality.json");
+            report << "{\"enabled\":" << (opticalQuality ? "true" : "false")
+                   << ",\"minNormalizedModulation\":0.2,\"maxFourStepClosure\":0.2,\"rejectedPreviouslyValidPixels\":"
+                   << decoded.opticalRejected << ",\"phaseValidPixels\":" << decoded.validCount << "}\n";
+            if (!report) throw std::runtime_error("Failed writing CUDA optical quality report");
+        }
+        return phase;
+    }
+#else
+    if (reconstructionBackend == "cuda") throw std::runtime_error("CUDA phase support was not built");
+#endif
+    return decodeGroupPhaseCpu(folder, height, width, minModulation, minContrast, grayConfidence,
+        recoverGrayBoundary, recoveryPhaseGuard, removeSaturated, saturationValue, opticalQuality, qualityDirectory);
+}
+
 void runOpticalQualitySelfTest(const fs::path& directory) {
     fs::create_directories(directory);
     const auto image=[&](const std::string& name, std::array<std::uint8_t,3> values) {
@@ -658,6 +813,77 @@ void runOpticalQualitySelfTest(const fs::path& directory) {
         !std::isfinite(recovery.at<float>(0,2)))
         throw std::runtime_error("Optical gate changed Gray-boundary recovery");
     std::cout << "Optical-quality self-tests passed: sinusoid, low modulation, inconsistent phase steps, Gray recovery.\n";
+}
+
+void runPhaseBackendSelfTest(const fs::path& directory) {
+#if RECONSTRUCTION_HAS_CUDA
+    std::string reason;
+    if (!recon::cudaPhaseAvailable(reason)) throw std::runtime_error("CUDA phase self-test requires a GPU: " + reason);
+    for (const auto* backend : {"cpu", "cuda"}) {
+        reconstructionBackend = backend;
+        runOpticalQualitySelfTest(directory / backend);
+    }
+    constexpr int rows = 17, cols = 263; // Includes a partial CUDA block and row boundary.
+    const auto fixture = directory / "differential";
+    fs::create_directories(fixture);
+    std::vector<cv::Mat> images;
+    for (int frame = 0; frame < 18; ++frame) images.emplace_back(rows, cols, CV_8U);
+    std::uint32_t random = 123456789;
+    for (int i = 0; i < rows * cols; ++i) {
+        for (auto& image : images) {
+            random = random * 1664525u + 1013904223u;
+            image.ptr<std::uint8_t>()[i] = static_cast<std::uint8_t>(random >> 24);
+        }
+        if (i % 3 == 0) continue; // Random invalid/saturated/low-quality inputs.
+        const double angle = (i % 1024) * 6.28318530717958647692 / 1024;
+        const auto c = static_cast<int>(std::round(65 * std::cos(angle)));
+        const auto s = static_cast<int>(std::round(65 * std::sin(angle)));
+        images[0].ptr<std::uint8_t>()[i] = static_cast<std::uint8_t>(128 + c);
+        images[1].ptr<std::uint8_t>()[i] = static_cast<std::uint8_t>(128 - s);
+        images[2].ptr<std::uint8_t>()[i] = static_cast<std::uint8_t>(128 - c);
+        images[3].ptr<std::uint8_t>()[i] = static_cast<std::uint8_t>(128 + s);
+        images[4].ptr<std::uint8_t>()[i] = 10; images[5].ptr<std::uint8_t>()[i] = 220;
+        const int binary = i % 64, gray = binary ^ (binary >> 1);
+        for (int bit = 0; bit < 6; ++bit) {
+            const bool on = (gray & (1 << (5 - bit))) != 0;
+            images[6 + 2 * bit].ptr<std::uint8_t>()[i] = on ? 190 : 30;
+            images[7 + 2 * bit].ptr<std::uint8_t>()[i] = on ? 30 : 190;
+        }
+        // Exercise one/two ambiguous Gray bits, saturation and threshold boundaries.
+        if (i % 11 == 0) images[16].ptr<std::uint8_t>()[i] = images[17].ptr<std::uint8_t>()[i] = 100;
+        if (i % 23 == 0) images[14].ptr<std::uint8_t>()[i] = images[15].ptr<std::uint8_t>()[i] = 100;
+        if (i % 31 == 0) images[0].ptr<std::uint8_t>()[i] = 245;
+    }
+    std::vector<std::string> names{"PS1.bmp", "PS2.bmp", "PS3.bmp", "PS4.bmp", "black.bmp", "white.bmp"};
+    for (int bit = 1; bit <= 6; ++bit) {
+        names.push_back("GC" + std::to_string(bit) + ".bmp");
+        names.push_back("GC" + std::to_string(bit) + "_inv.bmp");
+    }
+    for (std::size_t i = 0; i < images.size(); ++i)
+        if (!cv::imwrite((fixture / names[i]).string(), images[i])) throw std::runtime_error("Phase differential fixture write failed");
+    double maxError = 0;
+    for (int mode = 0; mode < 8; ++mode) {
+        reconstructionBackend = "cpu";
+        const auto cpu = decodeGroupPhase(fixture, rows, cols, 8, 20, 0.05f, (mode & 1) != 0,
+            0.05f, (mode & 2) != 0, 245, (mode & 4) != 0, directory / "cpu_metrics");
+        reconstructionBackend = "cuda";
+        const auto gpu = decodeGroupPhase(fixture, rows, cols, 8, 20, 0.05f, (mode & 1) != 0,
+            0.05f, (mode & 2) != 0, 245, (mode & 4) != 0, directory / "cuda_metrics");
+        for (int i = 0; i < rows * cols; ++i) {
+            const float a = cpu.ptr<float>()[i], b = gpu.ptr<float>()[i];
+            if (std::isfinite(a) != std::isfinite(b)) throw std::runtime_error("CPU/CUDA phase validity mismatch");
+            if (std::isfinite(a)) maxError = std::max(maxError, static_cast<double>(std::abs(a - b)));
+        }
+        const auto a = cv::imread((directory / "cpu_metrics/optical_rejection_bits.png").string(), cv::IMREAD_UNCHANGED);
+        const auto b = cv::imread((directory / "cuda_metrics/optical_rejection_bits.png").string(), cv::IMREAD_UNCHANGED);
+        if (cv::countNonZero(a != b)) throw std::runtime_error("CPU/CUDA optical rejection mismatch");
+    }
+    if (maxError != 0.0) throw std::runtime_error("CPU/CUDA phase numeric mismatch");
+    std::cout << "CPU/CUDA phase differential tests passed; max error=" << maxError << " rad\n";
+#else
+    (void)directory;
+    throw std::runtime_error("CUDA phase self-test requires RECONSTRUCTION_ENABLE_CUDA");
+#endif
 }
 
 float medianOf(std::vector<float>& values) {
@@ -1011,9 +1237,12 @@ ReconstructedGroup reconstructGroup(const fs::path& groupPath, DepthCalibrationR
                                     bool opticalQuality = true, const fs::path& qualityDirectory = {},
                                     const DepthOptions& depthOptions = DepthOptions{},
                                     const PointCloudOptions& pointOptions = PointCloudOptions{}) {
+    const auto reconstructionStarted = ReconstructionClock::now();
     ReconstructedGroup result;
     result.phase = decodeGroupPhase(groupPath, calibration.height(), calibration.width(),
         8.0f, 20.0f, 0.05f, true, 0.05f, true, 245, opticalQuality, qualityDirectory);
+    const double phaseSeconds = elapsedSeconds(reconstructionStarted);
+    const auto depthStarted = ReconstructionClock::now();
     result.phaseValid = cv::Mat(result.phase.size(), CV_8U, cv::Scalar(0));
     for (int row = 0; row < result.phase.rows; ++row) {
         const auto* phase = result.phase.ptr<float>(row);
@@ -1026,22 +1255,25 @@ ReconstructedGroup reconstructGroup(const fs::path& groupPath, DepthCalibrationR
 
     constexpr int calibrationColumnBlock = 16;
     const int height = calibration.height();
+    const auto* cached = reconstructionCache ? &calibration.cachedColumns() : nullptr;
     for (int columnStart = 0; columnStart < calibration.width(); columnStart += calibrationColumnBlock) {
         const int columns = std::min(calibrationColumnBlock, calibration.width() - columnStart);
-        const auto block = calibration.readColumns(columnStart, columns);
+        const auto streamed = cached ? DepthCalibrationReader::Block{} : calibration.readColumns(columnStart, columns);
+        const auto& block = cached ? *cached : streamed;
         for (int columnOffset = 0; columnOffset < columns; ++columnOffset) {
             const int col = columnStart + columnOffset;
             for (int row = 0; row < height; ++row) {
-                const std::size_t index = block.pixelIndex(columnOffset, row, height);
+                const int calibrationColumn = cached ? col : columnOffset;
+                const std::size_t index = block.pixelIndex(calibrationColumn, row, height);
                 if (block.validMask[index] == 0 || result.phaseValid.at<std::uint8_t>(row, col) == 0) continue;
                 const float phase = result.phase.at<float>(row, col);
                 const float center = block.phaseCenter[index];
                 float scale = block.phaseScale[index];
                 if (!std::isfinite(scale) || std::abs(scale) < std::numeric_limits<float>::epsilon()) scale = 1.0f;
                 const float normalized = (phase - center) / scale;
-                const float depth = (block.coefficient(0, columnOffset, row, height) * normalized +
-                                     block.coefficient(1, columnOffset, row, height)) * normalized +
-                                     block.coefficient(2, columnOffset, row, height);
+                const float depth = (block.coefficient(0, calibrationColumn, row, height) * normalized +
+                                     block.coefficient(1, calibrationColumn, row, height)) * normalized +
+                                     block.coefficient(2, calibrationColumn, row, height);
                 if (std::isfinite(depth) && depth >= minDepthMM && depth <= maxDepthMM) {
                     result.depth.at<float>(row, col) = depth;
                     result.depthValid.at<std::uint8_t>(row, col) = 255;
@@ -1052,32 +1284,64 @@ ReconstructedGroup reconstructGroup(const fs::path& groupPath, DepthCalibrationR
             std::cout << "  calibration columns: " << columnStart + columns << '/' << calibration.width() << "\n";
         }
     }
+    const double depthSeconds = elapsedSeconds(depthStarted);
+    const auto filterStarted = ReconstructionClock::now();
     result.depthStats = postprocessDepth(result.depth, result.depthValid, depthOptions);
+    const double filterSeconds = elapsedSeconds(filterStarted);
     std::cout << "  depth filter: boundary=" << result.depthStats.removedByErosion
               << ", unsupported=" << result.depthStats.removedBySupport
               << ", outliers=" << result.depthStats.removedByOutlier
               << ", remaining=" << result.depthStats.outputPixels << "\n";
 
     result.points.reserve(result.depthStats.outputPixels);
+    const auto projectionStarted = ReconstructionClock::now();
+    if (reconstructionCache) calibration.prepareRays(camera);
     for (int row = 0; row < result.depth.rows; ++row) {
         const auto* valid = result.depthValid.ptr<std::uint8_t>(row);
         const auto* depth = result.depth.ptr<float>(row);
         for (int col = 0; col < result.depth.cols; ++col) {
             if (valid[col] == 0 || !std::isfinite(depth[col])) continue;
-            const auto ray = normalizedRay(row + 1, col + 1, camera);
+            const auto ray = reconstructionCache ? calibration.cachedRay(row, col, camera) :
+                normalizedRay(row + 1, col + 1, camera);
             result.points.push_back({depth[col] * ray[0], depth[col] * ray[1], depth[col]});
         }
     }
+    const double projectionSeconds = elapsedSeconds(projectionStarted);
+    const auto validationStarted = ReconstructionClock::now();
     if (!validationDirectory.empty()) {
         writeFloatMatrix(validationDirectory / "phase_f32.bin", result.phase);
         writeFloatMatrix(validationDirectory / "depth_f32.bin", result.depth);
         writeBinaryPly(validationDirectory / "raw_points.ply", result.points);
     }
+    const double validationSeconds = elapsedSeconds(validationStarted);
+    const auto pointFilterStarted = ReconstructionClock::now();
     result.points = postprocessPointCloud(result.points, pointOptions, result.pointStats, validationDirectory);
+    const double pointFilterSeconds = elapsedSeconds(pointFilterStarted);
     if (result.points.empty()) throw std::runtime_error("No points remain after point-cloud filtering.");
     std::cout << "  local points: " << result.points.size()
               << " (voxel removed " << result.pointStats.removedByVoxel
               << ", statistical removed " << result.pointStats.removedByStatisticalFilter << ")\n";
+    const double totalSeconds = elapsedSeconds(reconstructionStarted);
+    std::cout << "[Timing] " << groupPath.filename().string() << ": backend=" << phaseTiming.backend
+              << ", image_read=" << phaseTiming.readSeconds << ", phase_other=" << phaseSeconds - phaseTiming.readSeconds
+              << ", calibration_depth=" << depthSeconds << ", depth_filter=" << filterSeconds
+              << ", projection=" << projectionSeconds << ", point_filter=" << pointFilterSeconds
+              << ", total=" << totalSeconds << " s\n";
+    if (!reconstructionTimingDirectory.empty()) {
+        fs::create_directories(reconstructionTimingDirectory);
+        const auto file = reconstructionTimingDirectory / "reconstruction_timings.csv";
+        const bool header = !fs::exists(file) || fs::file_size(file) == 0;
+        std::ofstream timing(file, std::ios::app);
+        if (header) timing << "group,backend,cache,image_read_seconds,phase_other_seconds,cuda_kernel_seconds,calibration_depth_seconds,depth_filter_seconds,projection_seconds,validation_export_seconds,point_filter_seconds,total_seconds\n";
+        // CSV quote the group name; user-selected folders may contain commas/quotes.
+        std::string name = groupPath.filename().string(), quoted;
+        for (char c : name) { if (c == '"') quoted += '"'; quoted += c; }
+        timing << std::setprecision(12) << '"' << quoted << "\"," << phaseTiming.backend << ',' << reconstructionCache
+               << ',' << phaseTiming.readSeconds << ',' << phaseSeconds - phaseTiming.readSeconds << ',' << phaseTiming.kernelSeconds
+               << ',' << depthSeconds << ',' << filterSeconds << ',' << projectionSeconds << ',' << validationSeconds
+               << ',' << pointFilterSeconds << ',' << totalSeconds << '\n';
+        if (!timing) throw std::runtime_error("Failed writing reconstruction timings");
+    }
     return result;
 }
 
@@ -1143,6 +1407,9 @@ struct ProgramOptions {
     std::optional<std::string> oneGroup;
     bool inspectCalibration = false;
     bool phaseAOnly = false;
+    bool phaseBackendSelfTest = false;
+    std::string reconstructionBackend = "auto";
+    bool reconstructionCache = true;
     bool singleFrame = false;
     bool pipeline = false;
     bool pipelineFullScan = false;
@@ -1281,6 +1548,9 @@ void applyCapturePoseMetadata(recon::ScanGroup& group, const CapturePoseMetadata
 }
 
 void printUsage() {
+    std::cout << "Reconstruction acceleration: --reconstruction-backend auto|cpu|cuda (default auto)\n"
+                 "  --no-reconstruction-cache disables calibration/ray reuse for regression comparison\n"
+                 "  --phase-backend-self-test --output DIR compares CPU/CUDA phase and optical gates\n";
     std::cout << "ICP_reconstruction [--inspect-calibration] [--phase-a-only] [--group group_001]"
                  " [--input DIR] [--calibration FILE] [--camera YAML] [--output DIR]"
                  " [--save-validation-data]\n";
@@ -1330,6 +1600,15 @@ ProgramOptions parseArguments(int argc, char** argv) {
             options.inspectCalibration = true;
         } else if (arg == "--phase-a-only") {
             options.phaseAOnly = true;
+        } else if (arg == "--phase-backend-self-test") {
+            options.phaseBackendSelfTest = true;
+        } else if (arg == "--reconstruction-backend") {
+            options.reconstructionBackend = nextValue("--reconstruction-backend");
+            if (options.reconstructionBackend != "auto" && options.reconstructionBackend != "cpu" &&
+                options.reconstructionBackend != "cuda")
+                throw std::runtime_error("--reconstruction-backend must be auto, cpu or cuda");
+        } else if (arg == "--no-reconstruction-cache") {
+            options.reconstructionCache = false;
         } else if (arg == "--single-frame") {
             options.singleFrame = true;
         } else if (arg == "--pipeline") {
@@ -3394,12 +3673,16 @@ int runPipeline(const ProgramOptions& options) {
 int main(int argc, char** argv) {
     try {
         const ProgramOptions options = parseArguments(argc, argv);
+        reconstructionBackend = options.reconstructionBackend;
+        reconstructionCache = options.reconstructionCache;
+        reconstructionTimingDirectory = options.outputDirectory;
         const int selectedModes = static_cast<int>(options.fullScan) + static_cast<int>(options.scanSelfTest) +
             static_cast<int>(options.registrationSelfTest) + static_cast<int>(options.registerPair) +
             static_cast<int>(options.singleFrame && !options.pipeline) + static_cast<int>(options.pipelineSelfTest) +
             static_cast<int>(options.phaseAOnly) + static_cast<int>(options.inspectCalibration) +
-            static_cast<int>(options.multiviewOnly) + static_cast<int>(options.pipeline);
+            static_cast<int>(options.multiviewOnly) + static_cast<int>(options.pipeline) + static_cast<int>(options.phaseBackendSelfTest);
         if (selectedModes > 1) throw std::runtime_error("Select one execution mode.");
+        if (options.phaseBackendSelfTest) { runPhaseBackendSelfTest(options.outputDirectory); return 0; }
         if (options.pipelineSelfTest) return runPipelineSelfTests(options.outputDirectory);
         if (options.fullScan || options.scanSelfTest) {
 #if RECONSTRUCTION_HAS_PCL

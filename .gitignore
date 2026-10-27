@@ -65,6 +65,8 @@ compile_commands.json
 !/applications/**/*.py
 !/applications/**/*.cpp
 !/applications/**/*.h
+!/applications/reconstruction_cpp/cuda_phase.cu
+!/applications/reconstruction_cpp/CUDA_ACCELERATION.md
 !/applications/**/CMakeLists.txt
 !/drivers/*/CMakeLists.txt
 !/drivers/*/Sample/*.cpp

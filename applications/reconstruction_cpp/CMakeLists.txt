@@ -85,6 +85,24 @@ if(BUILD_TESTING AND PCL_FOUND)
 endif()
 
 add_executable(ICP_reconstruction ICP_reconstruction.cpp)
+option(RECONSTRUCTION_ENABLE_CUDA "Build optional CUDA phase decoding (CPU fallback remains available)" OFF)
+option(RECONSTRUCTION_CUDA_TESTS "Run differential phase tests on a CUDA device" OFF)
+if(RECONSTRUCTION_ENABLE_CUDA)
+    enable_language(CUDA)
+    find_package(CUDAToolkit REQUIRED)
+    target_sources(ICP_reconstruction PRIVATE cuda_phase.cu)
+    target_link_libraries(ICP_reconstruction PRIVATE CUDA::cudart)
+    target_compile_definitions(ICP_reconstruction PRIVATE RECONSTRUCTION_HAS_CUDA=1)
+    set_target_properties(ICP_reconstruction PROPERTIES CUDA_STANDARD 17 CUDA_STANDARD_REQUIRED ON)
+    # Preserve threshold/rounding behavior; do not enable fast math or contraction.
+    target_compile_options(ICP_reconstruction PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:--fmad=false>)
+    if(BUILD_TESTING AND RECONSTRUCTION_CUDA_TESTS)
+        add_test(NAME cuda_phase_equivalence COMMAND ICP_reconstruction --phase-backend-self-test
+            --output ${CMAKE_CURRENT_BINARY_DIR}/phase_backend_tests)
+    endif()
+else()
+    target_compile_definitions(ICP_reconstruction PRIVATE RECONSTRUCTION_HAS_CUDA=0)
+endif()
 set_property(SOURCE ICP_reconstruction.cpp APPEND PROPERTY OBJECT_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/../capture_completion.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/pipeline_queue.h"
@@ -120,7 +138,7 @@ else()
 endif()
 
 if(MSVC)
-    target_compile_options(ICP_reconstruction PRIVATE /W4 /permissive- /EHsc)
+    target_compile_options(ICP_reconstruction PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/W4;/permissive-;/EHsc>)
 else()
-    target_compile_options(ICP_reconstruction PRIVATE -Wall -Wextra -Wpedantic)
+    target_compile_options(ICP_reconstruction PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-Wall;-Wextra;-Wpedantic>)
 endif()

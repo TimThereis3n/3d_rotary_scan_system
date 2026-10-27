@@ -10,7 +10,7 @@ source_root="$work_root/source"
 build_dir="$work_root/build/reconstruction"
 mkdir -p "$source_root/applications/reconstruction_cpp" "$work_root/logs"
 rsync -a --exclude='build/' --exclude='reports/' --exclude='results/' \
-    --include='*/' --include='*.cpp' --include='*.h' --include='CMakeLists.txt' \
+    --include='*/' --include='*.cpp' --include='*.cu' --include='*.h' --include='CMakeLists.txt' \
     --exclude='*' \
     "$repo_root/applications/reconstruction_cpp/" "$source_root/applications/reconstruction_cpp/"
 rsync -a "$repo_root/applications/capture_completion.h" "$source_root/applications/"
