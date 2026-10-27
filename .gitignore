@@ -57,9 +57,17 @@ compile_commands.json
 *
 !*/
 !/.gitignore
+!/.gitattributes
 !/AGENTS.md
 !/CMakeLists.txt
 !/README.md
+!/交叉编译学习笔记.md
+!/Windows/README.md
+!/Windows/build.ps1
+!/Linux-aarch64/README.md
+!/Linux-aarch64/run.sh
+!/tests/test_platform_entries.py
+!/tests/test_phase_roi.py
 !/cmake/**/*.cmake
 !/applications/**/*.m
 !/applications/**/*.py
@@ -67,6 +75,7 @@ compile_commands.json
 !/applications/**/*.h
 !/applications/reconstruction_cpp/cuda_phase.cu
 !/applications/reconstruction_cpp/CUDA_ACCELERATION.md
+!/applications/reconstruction_cpp/SCAN_QUALITY.md
 !/applications/**/CMakeLists.txt
 !/drivers/*/CMakeLists.txt
 !/drivers/*/Sample/*.cpp
@@ -80,6 +89,9 @@ compile_commands.json
 !/drivers/DHPositionPlatformCtrl/src/platform.cpp
 !/drivers/DLP3010Ctrl/include/dlp_control.h
 !/drivers/DLP3010Ctrl/src/dlp_control.cpp
+!/drivers/DLP3010Ctrl/include/cypress_i2c.h
+!/drivers/DLP3010Ctrl/src/cypress_i2c.c
+!/drivers/DLP3010Ctrl/src/cypress_timer_win.c
 !/drivers/DLP4500Ctrl/include/dlp_sdk.hpp
 !/drivers/DLP4500Ctrl/src/dlp_sdk.cpp
 
@@ -101,6 +113,9 @@ compile_commands.json
 !/3Drr-linux-arm64/cmake/cypress/CMakeLists.txt
 !/3Drr-linux-arm64/tests/target/cypress_smoke.c
 !/3Drr-linux-arm64/tests/host/test_gui_deployment.py
+!/3Drr-linux-arm64/tests/host/cypress_i2c_lifecycle_test.c
+!/3Drr-linux-arm64/deploy/udev/70-3drr-projector-usb.rules
+!/3Drr-linux-arm64/scripts/install-projector-usb-rule.sh
 !/3Drr-linux-arm64/scripts/relocate-sysroot.py
 !/3Drr-linux-arm64/scripts/sync-sysroot.sh
 !/3Drr-linux-arm64/scripts/sync-reconstruction.sh

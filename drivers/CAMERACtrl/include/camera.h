@@ -9,8 +9,7 @@
 #include <atomic>
 #include <functional>
 #include <opencv2/opencv.hpp>
-#include <pylon/PylonIncludes.h>
-#include <pylon/usb/BaslerUsbInstantCamera.h>
+#include "pylon_camera_compat.h"
 
 #ifndef IMAGE_SAVED_PATH
     #define IMAGE_SAVED_PATH "./"
@@ -113,12 +112,12 @@ public:
 private:
     bool configureCamera();
     // 把抓取结果转成独立的单通道 cv::Mat（内部 clone，脱离 pylon 缓冲生命周期）
-    bool frameToMat(const Pylon::CGrabResultPtr& grabResult, cv::Mat& out);
-    bool saveImage(const Pylon::CGrabResultPtr& grabResult, const std::string& filePath);
+    bool frameToMat(const pylon_compat::GrabResultPtr& grabResult, cv::Mat& out);
+    bool saveImage(const pylon_compat::GrabResultPtr& grabResult, const std::string& filePath);
     void printDeviceInfo();
-    Basler_UsbCameraParams::TriggerSourceEnums mapTriggerSource(TriggerSource source);
+    pylon_compat::CameraParams::TriggerSourceEnums mapTriggerSource(TriggerSource source);
 
-    Pylon::CBaslerUsbInstantCamera* m_camera;
+    pylon_compat::InstantCamera* m_camera;
     CameraParams m_params;
     std::atomic_bool m_isGrabbing;
     std::atomic_bool m_isTriggerReady;

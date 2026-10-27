@@ -85,7 +85,27 @@ int main(int argc, char *argv[]) {
         QSettings::setDefaultFormat(QSettings::IniFormat);
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, settings.path());
         QDir().mkpath(QDir(settings.path()).filePath(QStringLiteral("3D Rotate Reconstruction")));
+        {
+            QSettings previous(QStringLiteral("3D Rotate Reconstruction"), QStringLiteral("Scanner GUI"));
+            previous.setValue(QStringLiteral("controls/cameraTriggerModeCombo"), QStringLiteral("触发开启"));
+            previous.sync();
+        }
         MainWindow window;
+        check(window.findChild<QComboBox *>("cameraTriggerModeCombo")->currentIndex() == 0,
+              "startup disables trigger even when the previous session saved it enabled");
+#ifdef Q_OS_LINUX
+        auto *defaultPort = window.findChild<QComboBox *>("serialPortCombo");
+        auto *defaultBackend = window.findChild<HardwareBackend *>();
+        check(defaultPort->currentText() == QStringLiteral("ttyUSB1"), "Linux rotary port defaults to ttyUSB1");
+        emit defaultBackend->portList({QStringLiteral("ttyTHS1"), QStringLiteral("ttyUSB0"), QStringLiteral("ttyUSB1")});
+        check(defaultPort->currentText() == QStringLiteral("ttyUSB1"), "enumeration preserves ttyUSB1 preference");
+        defaultPort->setCurrentText(QStringLiteral("ttyUSB0"));
+        emit defaultBackend->portList({QStringLiteral("ttyUSB1"), QStringLiteral("ttyUSB0")});
+        check(defaultPort->currentText() == QStringLiteral("ttyUSB0"), "refresh preserves a manual serial selection");
+        emit defaultBackend->portList({});
+        emit defaultBackend->portList({QStringLiteral("ttyTHS1"), QStringLiteral("ttyUSB1")});
+        check(defaultPort->currentText() == QStringLiteral("ttyUSB1"), "reappearing rotary port is preferred");
+#endif
         auto *pages = window.findChild<QTabWidget *>("mainPages");
         auto *resultsLayout = window.findChild<QHBoxLayout *>("reconstructionResultsLayout");
         auto *singleExposure = window.findChild<QSpinBox *>("parameterSingleExposureSpin");

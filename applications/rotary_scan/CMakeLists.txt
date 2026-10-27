@@ -17,10 +17,16 @@ if(WIN32)
     # Process launcher only; reconstruction algorithms remain portable.
     add_executable(online_scan online_scan.cpp)
     target_compile_definitions(online_scan PRIVATE ONLINE_PROJECT_ROOT="${PROJECT_ROOT}")
+else()
+    add_executable(online_scan online_scan_linux.cpp)
 endif()
-target_compile_definitions(rotary_scan PRIVATE
-    IMAGE_SAVED_PATH="${PROJECT_ROOT}/applications/image_saved"
-)
+if(WIN32)
+    target_compile_definitions(rotary_scan PRIVATE
+        IMAGE_SAVED_PATH="${PROJECT_ROOT}/applications/image_saved")
+else()
+    target_compile_definitions(rotary_scan PRIVATE
+        IMAGE_SAVED_PATH="applications/image_saved")
+endif()
 
 # 依赖的驱动库目标由各驱动 CMakeLists 定义。根 CMakeLists 整仓构建时这些目标已存在，
 # 直接复用；独立构建本工程时则自动引入对应驱动子目录

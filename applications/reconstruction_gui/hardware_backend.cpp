@@ -1,9 +1,8 @@
 #include "hardware_backend.h"
 #include "hardware_protocol.h"
 #include "camera_parameters.h"
+#include "pylon_camera_compat.h"
 
-#include <pylon/PylonIncludes.h>
-#include <pylon/usb/BaslerUsbInstantCamera.h>
 #include "dlp_control.h"
 #include "dlpc34xx.h"
 #include "cypress_i2c.h"
@@ -70,7 +69,7 @@ public:
             Pylon::CTlFactory::GetInstance().EnumerateDevices(devices);
             QStringList names, serials;
             for (const auto& device : devices) {
-                if (device.GetDeviceClass() != Pylon::CBaslerUsbInstantCamera::DeviceClass()) continue;
+                if (device.GetDeviceClass() != pylon_compat::usbDeviceClass()) continue;
                 const auto serial = QString::fromUtf8(device.GetSerialNumber().c_str());
                 serials << serial;
                 names << QString::fromUtf8(device.GetModelName().c_str()) + QStringLiteral(" / ") + serial;
@@ -86,9 +85,9 @@ public:
             close();
             initialize();
             Pylon::CDeviceInfo device;
-            device.SetDeviceClass(Pylon::CBaslerUsbInstantCamera::DeviceClass());
+            device.SetDeviceClass(pylon_compat::usbDeviceClass());
             device.SetSerialNumber(serial.toUtf8().constData());
-            camera_ = std::make_unique<Pylon::CBaslerUsbInstantCamera>(
+            camera_ = std::make_unique<pylon_compat::InstantCamera>(
                 Pylon::CTlFactory::GetInstance().CreateFirstDevice(device));
             camera_->Open();
             auto& nodes = camera_->GetNodeMap();
@@ -298,7 +297,7 @@ private:
         try {
             connected();
             require(!camera_->IsCameraDeviceRemoved(), "Camera was disconnected.");
-            Pylon::CGrabResultPtr result;
+            pylon_compat::GrabResultPtr result;
             if (camera_->RetrieveResult(0, result, Pylon::TimeoutHandling_Return)) {
                 require(result && result->GrabSucceeded(), "Camera grab failed.");
                 require(result->GetPixelType() == Pylon::PixelType_Mono8, "Expected Mono8 image.");
@@ -337,7 +336,7 @@ private:
         }
     }
 
-    std::unique_ptr<Pylon::CBaslerUsbInstantCamera> camera_;
+    std::unique_ptr<pylon_compat::InstantCamera> camera_;
     QTimer* timer_ = nullptr;
     CameraConfiguration config_;
     bool initialized_ = false, preview_ = false, frameQueued_ = false;

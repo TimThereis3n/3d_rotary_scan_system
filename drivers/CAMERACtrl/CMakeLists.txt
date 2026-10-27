@@ -7,11 +7,14 @@ project(CAMERACtrl VERSION 1.0.0 LANGUAGES CXX)
 #=============================================================================
 get_filename_component(PROJECT_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/../.. ABSOLUTE)
 
-add_compile_definitions(
-    IMAGE_SAVED_PATH="${PROJECT_ROOT}/applications/image_saved"
-)
+if(WIN32)
+    set(IMAGE_SAVED_PATH_VALUE "${PROJECT_ROOT}/applications/image_saved")
+else()
+    set(IMAGE_SAVED_PATH_VALUE "applications/image_saved")
+endif()
+add_compile_definitions(IMAGE_SAVED_PATH="${IMAGE_SAVED_PATH_VALUE}")
 
-message(STATUS "Image save path: ${PROJECT_ROOT}/applications/image_saved")
+message(STATUS "Image save path: ${IMAGE_SAVED_PATH_VALUE}")
 
 #=============================================================================
 # Options
@@ -50,46 +53,40 @@ elseif(UNIX)
 endif()
 
 #=============================================================================
-# OpenCV (本地自包含)
+# OpenCV and Pylon SDK
 #=============================================================================
-set(OPENCV_ROOT ${CMAKE_CURRENT_SOURCE_DIR})
-set(OPENCV_VERSION 455)
+if(WIN32)
+    set(OPENCV_ROOT ${CMAKE_CURRENT_SOURCE_DIR})
+    set(OPENCV_VERSION 455)
+    set(OPENCV_INCLUDE_DIRS ${OPENCV_ROOT}/include/opencv_include)
+    set(OPENCV_LIB_DIR ${OPENCV_ROOT}/lib)
+    set(OPENCV_BIN_DIR ${OPENCV_ROOT}/bin)
 
-set(OPENCV_INCLUDE_DIRS
-    ${OPENCV_ROOT}/include/opencv_include
-)
+    if(EXISTS ${OPENCV_LIB_DIR}/opencv_world${OPENCV_VERSION}.lib)
+        set(OPENCV_LIBRARIES ${OPENCV_LIB_DIR}/opencv_world${OPENCV_VERSION}.lib)
+    else()
+        message(WARNING "OpenCV library not found")
+    endif()
 
-set(OPENCV_LIB_DIR ${OPENCV_ROOT}/lib)
-set(OPENCV_BIN_DIR ${OPENCV_ROOT}/bin)
-
-if(EXISTS ${OPENCV_LIB_DIR}/opencv_world${OPENCV_VERSION}.lib)
-    set(OPENCV_LIBRARIES
-        ${OPENCV_LIB_DIR}/opencv_world${OPENCV_VERSION}.lib
-    )
+    set(PYLON_ROOT ${CMAKE_CURRENT_SOURCE_DIR})
+    set(PYLON_INCLUDE_DIRS ${PYLON_ROOT}/include/pylon_include)
+    set(PYLON_LIB_DIR ${PYLON_ROOT}/lib)
+    set(PYLON_BIN_DIR ${PYLON_ROOT}/bin)
+    set(PYLON_LIBRARIES
+        ${PYLON_LIB_DIR}/PylonBase_v10.lib
+        ${PYLON_LIB_DIR}/PylonUtility_v10.lib
+        ${PYLON_LIB_DIR}/PylonGUI_v10.lib
+        ${PYLON_LIB_DIR}/PylonC_v10.lib
+        ${PYLON_LIB_DIR}/GCBase_MD_VC141_v3_1_Basler_pylon_v3.lib
+        ${PYLON_LIB_DIR}/GenApi_MD_VC141_v3_1_Basler_pylon_v3.lib)
 else()
-    message(WARNING "OpenCV library not found")
+    find_package(OpenCV 4 REQUIRED COMPONENTS core imgcodecs imgproc)
+    find_package(pylon CONFIG REQUIRED)
+    set(OPENCV_INCLUDE_DIRS ${OpenCV_INCLUDE_DIRS})
+    set(OPENCV_LIBRARIES ${OpenCV_LIBS})
+    get_target_property(PYLON_INCLUDE_DIRS pylon::Headers INTERFACE_INCLUDE_DIRECTORIES)
+    set(PYLON_LIBRARIES pylon::pylon)
 endif()
-
-#=============================================================================
-# Pylon SDK (本地自包含)
-#=============================================================================
-set(PYLON_ROOT ${CMAKE_CURRENT_SOURCE_DIR})
-
-set(PYLON_INCLUDE_DIRS
-    ${PYLON_ROOT}/include/pylon_include
-)
-
-set(PYLON_LIB_DIR ${PYLON_ROOT}/lib)
-set(PYLON_BIN_DIR ${PYLON_ROOT}/bin)
-
-set(PYLON_LIBRARIES
-    ${PYLON_LIB_DIR}/PylonBase_v10.lib
-    ${PYLON_LIB_DIR}/PylonUtility_v10.lib
-    ${PYLON_LIB_DIR}/PylonGUI_v10.lib
-    ${PYLON_LIB_DIR}/PylonC_v10.lib
-    ${PYLON_LIB_DIR}/GCBase_MD_VC141_v3_1_Basler_pylon_v3.lib
-    ${PYLON_LIB_DIR}/GenApi_MD_VC141_v3_1_Basler_pylon_v3.lib
-)
 
 #=============================================================================
 # Camera Core Library

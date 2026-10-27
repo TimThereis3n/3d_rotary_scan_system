@@ -122,7 +122,11 @@ constexpr bool kDefaultUsePlatform = true;
 constexpr bool kDefaultVerifyPlatformUsart = true;
 
 /** @brief 旋转平台串口号，以设备管理器中的实际端口为准。 */
+#ifdef _WIN32
 const char* const kDefaultPlatformPort = "COM3";
+#else
+const char* const kDefaultPlatformPort = "/dev/ttyUSB1";
+#endif
 
 struct ScanConfig {
     /** @brief 当前采集模式。 */
@@ -281,7 +285,7 @@ void printHelp()
         << "  --led-ma MA               RGB LED current in [305,2500] mA per channel\n"
         << "  --return-steps N          Reverse commands then one forward correction (default 1)\n"
          << "  --settle-ms MS            Wait after each fixed step (default 1500)\n"
-        << "  --port COMx               Platform serial port (default COM3)\n"
+        << "  --port DEVICE             Platform serial port (default " << kDefaultPlatformPort << ")\n"
         << "  --tilt-offset DEG         Arm angle offset from horizontal (default 15)\n"
         << "  --output PATH             Root output directory\n"
         << "  --cancel-file FILE        Stop after the current group and release hardware\n"

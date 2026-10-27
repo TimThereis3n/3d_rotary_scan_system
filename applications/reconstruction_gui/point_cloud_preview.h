@@ -20,6 +20,7 @@ public:
     ~PointCloudPreviewDialog() override;
 
     void openPointCloud(const QString& path);
+    void refreshPointCloud(const QString& path);
 
 private:
     void choosePointCloud();

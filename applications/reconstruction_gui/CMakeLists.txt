@@ -25,9 +25,24 @@ endif()
 if(DEFINED ENV{VCPKG_ROOT} AND VCPKG_TARGET_TRIPLET)
     list(APPEND _GUI_PCL_HINTS "$ENV{VCPKG_ROOT}/installed/${VCPKG_TARGET_TRIPLET}")
 endif()
-find_package(PCL CONFIG REQUIRED COMPONENTS common io
-    HINTS ${_GUI_PCL_HINTS}
-    PATH_SUFFIXES share/pcl lib/cmake/pcl lib/cmake/PCL cmake)
+if(CMAKE_CROSSCOMPILING AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    # PCL's cross-target config imports VTK host tools that cannot run in WSL.
+    # The PCL I/O shared library carries its VTK runtime dependencies itself.
+    find_package(PCL CONFIG REQUIRED COMPONENTS common
+        HINTS ${_GUI_PCL_HINTS}
+        PATH_SUFFIXES share/pcl lib/cmake/pcl lib/cmake/PCL cmake)
+    find_library(GUI_PCL_IO_LIBRARY NAMES pcl_io HINTS ${PCL_LIBRARY_DIRS} REQUIRED)
+    list(APPEND PCL_LIBRARIES ${GUI_PCL_IO_LIBRARY})
+    find_library(GUI_OPENNI_LIBRARY NAMES OpenNI
+        PATHS "${CMAKE_SYSROOT}/usr/lib" NO_DEFAULT_PATH)
+    if(GUI_OPENNI_LIBRARY)
+        list(APPEND PCL_LIBRARIES ${GUI_OPENNI_LIBRARY})
+    endif()
+else()
+    find_package(PCL CONFIG REQUIRED COMPONENTS common io
+        HINTS ${_GUI_PCL_HINTS}
+        PATH_SUFFIXES share/pcl lib/cmake/pcl lib/cmake/PCL cmake)
+endif()
 set(CMAKE_AUTOUIC ON)
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
@@ -123,6 +138,7 @@ if(NOT TARGET dlp_core)
     add_subdirectory(${PROJECT_ROOT}/drivers/DLP3010Ctrl ${CMAKE_CURRENT_BINARY_DIR}/drivers/DLP3010Ctrl)
 endif()
 set(PYLON_ROOT ${PROJECT_ROOT}/drivers/CAMERACtrl)
+set(CAMERACtrl_INCLUDE_DIR ${PROJECT_ROOT}/drivers/CAMERACtrl/include)
 if(WIN32)
     set(GUI_PYLON_INCLUDE_DIRS ${PYLON_ROOT}/include/pylon_include)
     set(GUI_PYLON_LIBRARIES
@@ -134,6 +150,7 @@ else()
     find_package(pylon REQUIRED)
     set(GUI_PYLON_LIBRARIES pylon::pylon)
 endif()
+target_include_directories(reconstruction_gui PRIVATE ${CAMERACtrl_INCLUDE_DIR})
 target_include_directories(reconstruction_gui SYSTEM PRIVATE ${GUI_PYLON_INCLUDE_DIRS})
 target_link_libraries(reconstruction_gui PRIVATE Qt6::Widgets Qt6::SerialPort
     Qt6::Core5Compat Qt6::OpenGL Qt6::OpenGLWidgets Qt6::Concurrent
@@ -183,6 +200,7 @@ if(BUILD_TESTING)
     add_test(NAME task_paths_test COMMAND task_paths_test)
 
     add_executable(camera_parameters_test camera_parameters_test.cpp)
+    target_include_directories(camera_parameters_test PRIVATE ${CAMERACtrl_INCLUDE_DIR})
     target_include_directories(camera_parameters_test SYSTEM PRIVATE ${GUI_PYLON_INCLUDE_DIRS})
     target_link_libraries(camera_parameters_test PRIVATE ${GUI_PYLON_LIBRARIES})
     add_test(NAME camera_parameters_test COMMAND camera_parameters_test)
@@ -198,6 +216,7 @@ if(BUILD_TESTING)
     get_target_property(GUI_TEST_SOURCES reconstruction_gui SOURCES)
     list(REMOVE_ITEM GUI_TEST_SOURCES main.cpp)
     add_executable(hardware_controls_test hardware_controls_test.cpp ${GUI_TEST_SOURCES})
+    target_include_directories(hardware_controls_test PRIVATE ${CAMERACtrl_INCLUDE_DIR})
     target_include_directories(hardware_controls_test SYSTEM PRIVATE ${GUI_PYLON_INCLUDE_DIRS})
     target_compile_definitions(hardware_controls_test PRIVATE RECONSTRUCTION_GUI_TESTING)
     target_link_libraries(hardware_controls_test PRIVATE Qt6::Widgets Qt6::SerialPort

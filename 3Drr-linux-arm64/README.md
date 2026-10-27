@@ -1,5 +1,10 @@
 # Jetson ARM64 交叉编译起步
 
+新的 Linux 平台入口见 [Linux-aarch64](../Linux-aarch64/README.md)，完整原理见
+[交叉编译学习笔记](../交叉编译学习笔记.md)。本目录保留底层脚本、工具链及本地 SDK
+路径以兼容已有缓存。以下 2026-10-25 记录为当时状态；后续完整扫描与 CUDA 验证以
+[PROJECT_PROGRESS.md](../PROJECT_PROGRESS.md) 最新条目为准。
+
 此目录保存 WSL2 → Jetson 的工具链、依赖同步和板端验证脚本。源码仍使用仓库现有 applications/reconstruction_cpp；不复制或替换 Windows 可执行程序。
 
 ## 已验证环境与范围
@@ -12,22 +17,29 @@
 | Jetson | aarch64，Ubuntu 22.04，glibc 2.35 |
 | JetPack / L4T | 6.2.1+b38 / 36.4.7 |
 | 目标库 | OpenCV 4.8.0、PCL 1.12.1、Eigen 3.4、HDF5 1.10.7、libusb 1.0.25 |
+| Qt 6.5.3 | Core、Widgets、SerialPort、Core5Compat、OpenGL、OpenGLWidgets、Concurrent 的 ARM64 库已 staged 并核验 ELF 架构 |
+| Basler Pylon | Jetson SDK 12.2.0.1265；CMake 包、头文件和所需 ARM64 库已同步到本地 sysroot（约 36 MB） |
 | Cypress | 官方 Linux SDK 源码交叉构建成功，ELF AArch64，12 个需要的 Cy* 符号存在 |
 | Cypress 板端自检 | 初始化、USB 枚举、退出均成功；BOOL=1、I2C 配置结构 ABI 检查通过 |
 | 命令行重建 | 启用 PCL 的 Release 交叉构建成功，板端动态库均能解析 |
 | 板端现有自检 | pipeline-self-test、registration-self-test、scan-self-test 全部通过 |
+| GUI / 扫描程序 | GUI、6 个测试目标、CAMERACtrl、static_scan、rotary_scan、online_scan 均交叉编译为 AArch64；GUI 及测试已部署到 Jetson，动态依赖全部解析，6 个板端测试通过 |
 
 这些是基础库与合成数据验证；尚未验证真实标定数据重建、DLP I²C 通信、相机采集、转台动作或完整扫描联动。USB 枚举总数包含其他 USB 设备，不代表发现投影仪。
 
 ## 目录职责
 
-- cmake/toolchains/jetson-aarch64.cmake：Linux/AArch64 编译器、sysroot 和依赖搜索隔离。
+- cmake/toolchains/jetson-aarch64.cmake：Linux/AArch64 编译器、sysroot 和依赖搜索隔离；可用 THREEDRR_EXTRA_FIND_ROOTS 增加目标库 staging 前缀。
 - cmake/cypress/CMakeLists.txt：独立包装官方 SDK 源码，生成共享库和自检程序。
 - scripts/sync-sysroot.sh：只读获取 Jetson 头文件、C/C++ 运行库和 libusb 开发文件。
-- scripts/sync-reconstruction.sh：追加 OpenCV、PCL、HDF5、Boost 等现有目标依赖，跳过 TensorRT/cuDNN 等大型无关库。
+- scripts/sync-reconstruction.sh：追加 OpenCV、PCL、HDF5、Boost、OpenNI 和 Pylon 构建依赖，跳过 TensorRT/cuDNN 等大型无关库。
 - scripts/relocate-sysroot.py：只调整本地 sysroot 内的绝对符号链接。
 - scripts/build-cypress.sh / verify-cypress.sh：构建并部署 Cypress 自检。
 - scripts/build-reconstruction.sh / verify-reconstruction.sh：构建重建程序，并在板端运行现有三项自检。
+- scripts/build-gui.sh：交叉构建 Qt GUI 和其全部测试目标，并核验 AArch64 ELF。
+- scripts/build-scanners.sh：交叉构建静态扫描、旋转扫描和 Linux 在线扫描入口。
+- scripts/deploy-gui.sh / verify-gui.sh：部署 GUI、Qt 运行库和无硬件测试到 Jetson 用户目录，并检查动态依赖及运行测试。
+- deploy/gui/qt.conf / run-gui.sh：Qt 相对路径配置和 GUI 启动包装器；包装器设置应用目录下的 Qt/Cypress 库与平台插件路径。
 - tests/target/cypress_smoke.c：初始化、枚举、释放，不打开设备，不写 GPIO/I²C。
 - drivers/：本地厂商 SDK，按供应商许可自行放入，不进入 Git。
 - applications/、dependencies/、sysroot/、build/、docs/hardware/：预留本地移植资料位置；当前脚本实际构建目录见下文。
@@ -90,11 +102,15 @@ $HOME/3drr-arm64/
   source/applications/   当前工作区重建源码快照
   build/cypress/         Cypress 构建
   build/reconstruction/  ICP_reconstruction ARM64 程序
+  build/reconstruction_gui/ Qt GUI 和测试目标
+  build/static_scan/     静态扫描程序
+  build/rotary_scan/     旋转扫描和 online_scan
   stage/cypress/         库、自检程序、头文件和厂商许可
+  stage/qt65-arm64/      Qt 6.5.3 ARM64 目标库
   logs/                  ELF、动态依赖、符号和板端测试结果
 ~~~
 
-可在执行前设置 THREEDRR_WORK_ROOT 改变工作区，THREEDRR_JOBS 改变构建并行度（默认 2）。构建脚本也接受 THREEDRR_SYSROOT 指定已有 sysroot；该 sysroot 必须来自兼容的目标板。
+可在执行前设置 THREEDRR_WORK_ROOT 改变工作区，THREEDRR_JOBS 改变构建并行度（默认 2）。构建脚本也接受 THREEDRR_SYSROOT 指定已有 sysroot；该 sysroot 必须来自兼容的目标板。交叉构建 Qt 消费者时，将 Qt staging 前缀加入 THREEDRR_EXTRA_FIND_ROOTS，例如 `$HOME/3drr-arm64/stage/qt65-arm64`。
 
 验证部署只写 Jetson SSH 用户的 ~/3drr-arm64-validation/{cypress,reconstruction}/，不安装系统库、不执行 sudo、不改 udev 或网络配置。重复执行会更新该专用目录中的同名程序与测试输出。
 
@@ -104,10 +120,20 @@ $HOME/3drr-arm64/
 
 ## GUI 与完整硬件移植的下一阶段
 
-1. 准备匹配版本的 Qt ≥ 6.5：WSL x86-64 主机工具，以及 Jetson ARM64 库。需要 Widgets、SerialPort、Core5Compat、OpenGL、OpenGLWidgets、Concurrent。当前板端未发现 Qt6 开发包，Ubuntu 22.04 默认 Qt 6.2 不满足项目要求。
-2. 同步 /opt/pylon ARM64 开发文件并验证 pylon 目标库；当前 Cypress/重建脚本不部署相机 SDK。
-3. 为现有 DLP Linux 驱动接入已构建的 libcyusbserial，确认 Linux ABI 和设备访问权限。
-4. 迁移 Windows 专用采集/进程启动路径，再构建 GUI 与硬件后台。
-5. 连接相机、投影仪、转台，逐项验证设备通信、采集、重建、实时配准与显示性能。
+1. Qt 6.5.3 目标库已在 WSL staging；GUI、相机驱动、static_scan、rotary_scan、online_scan 和 GUI 测试目标均已交叉编译并核验为 AArch64。
+2. Jetson Pylon 的 Linux 包使用 Universal 相机 API；新增兼容层保留 Windows 的 USB 专用 API，并让 Linux 代码使用 Universal API。相机发现与参数读写目前只通过交叉编译验证。
+3. sysroot 同步脚本现在只取 GUI 链接所需的 Pylon 头文件、CMake 文件和 ARM64 库，不复制完整 2.1 GB SDK；同时同步 PCL I/O 的 OpenNI 依赖。
+4. GUI、Qt 运行库、xcb/offscreen 平台插件及 Cypress 库已部署到 `~/3drr-arm64-validation/gui/`。板端 `ldd` 无缺失依赖，6 个 Qt/C++ 测试在 offscreen 模式通过；GUI 主窗口尚未在图形登录会话中启动。
+5. 图形会话启动验证、Basler 相机采集、投影仪 I²C、转台动作、实时配准显示和性能仍需实机测试；本轮没有访问这些硬件。
 
-当前没有宣称 GUI 或完整硬件扫描已经移植完成。SDK、sysroot、编译产物、测试输出和密钥均不进入 Git。
+构建命令：
+
+~~~bash
+bash "$arm64_scripts/sync-reconstruction.sh" jetson
+bash "$arm64_scripts/build-gui.sh"
+bash "$arm64_scripts/build-scanners.sh"
+bash "$arm64_scripts/deploy-gui.sh"
+bash "$arm64_scripts/verify-gui.sh"
+~~~
+
+GUI 已部署后，在 Jetson 图形登录会话中运行 `~/3drr-arm64-validation/gui/run-gui.sh`。不要在 x86 WSL 运行这些 AArch64 测试二进制。SDK、sysroot、编译产物、测试输出和密钥均不进入 Git。

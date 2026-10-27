@@ -1,6 +1,18 @@
 # 结构光三维重建与旋转扫描系统
 
-本仓库包含结构光图像采集、相位到深度标定、点云重建、旋转台多视角配准和 Qt 桌面 GUI。采集链路面向 Windows 上的 Basler 相机、DLP 投影仪与旋转平台；MATLAB 脚本用于标定、单组重建和算法对照。
+本仓库包含结构光图像采集、相位到深度标定、点云重建、旋转台多视角配准和 Qt 桌面 GUI，支持 Windows x64 与 Jetson Linux aarch64；MATLAB 脚本用于标定、单组重建和算法对照。
+
+## 两个平台入口，共享核心源码
+
+| 平台 | 入口与说明 |
+| --- | --- |
+| Windows x64 | [Windows/](Windows/README.md)，`Windows/build.ps1` |
+| Linux aarch64 / Jetson | [Linux-aarch64/](Linux-aarch64/README.md)，`Linux-aarch64/run.sh` |
+
+`applications/`、`drivers/`、`cmake/` 为两端共用源码。底层交叉工具链继续保留在
+`3Drr-linux-arm64/`，兼容既有 CMake 缓存、SDK 和构建路径；不把算法复制到两份目录。
+学习资料：[交叉编译学习笔记](交叉编译学习笔记.md)、
+[对称物体配准与眼部异常诊断](applications/reconstruction_cpp/SCAN_QUALITY.md)。
 
 ## 模块导航
 

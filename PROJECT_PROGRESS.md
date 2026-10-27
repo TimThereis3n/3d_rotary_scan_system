@@ -4,6 +4,63 @@
 
 项目：结构光三维重建与旋转扫描系统
 
+## 2026-10-27 平台入口、交叉编译笔记与扫描质量核查
+
+用户确认采用两个平台入口、共用核心源码的布局。新增 `Windows/{README.md,build.ps1}`
+和 `Linux-aarch64/{README.md,run.sh}`，根 README 增加平台导航；`applications/`、
+`drivers/`、`cmake/` 保持共用。底层 `3Drr-linux-arm64/` 工具链和 SDK 路径保留以兼容
+既有 CMakeCache，没有搬动/删除原构建目录、SDK、标定或实验数据。Linux 入口按白名单
+委托现有脚本、保留参数与退出码；Windows 入口复用既有配置和单进程构建，只有已注册
+CTest 的模块才运行测试。首次 GUI 配置可通过新增的 `THREEDRR_QT_HOST_ROOT` 明确指定
+同版本 x86-64 Qt 主机工具。
+根 `.gitattributes` 固定 Bash/udev 文件为 LF，避免 Windows 的 autocrlf 令新 Linux
+入口在重新检出后无法执行。
+
+根目录新增 `交叉编译学习笔记.md`，说明 Windows 原生、WSL→AArch64 交叉、Jetson
+原生/CUDA 三种构建的区别；按实际 GCC 11.4、sysroot、Qt 主机/目标库、Cypress/Pylon
+依赖、ELF 检查、部署布局和运行验证整理命令。明确 Qt staging 是前置准备，普通 CPU
+交叉部署可能覆盖板端 CUDA 后端，未声称已完成 CUDA 的 WSL 交叉工具链。
+
+新增 `applications/reconstruction_cpp/SCAN_QUALITY.md`：球体朝向的几何不可观测性、
+立方体离散对称分支与单平面退化，建议实测转台/双轴标定、非对称刚性夹具、受约束
+微调和可观测性验收；没有宣称更换 GICP/特征算法即可消除对称性。本轮未修改 ICP、
+源/目标设置、位姿累积、融合或质量阈值。
+
+用当前 Windows 后端离线重建历史 David 第 003 组：76,420 点 PLY 与用户指定旧文件
+SHA-256 相同（`b7728376fc53d9430ca1448fef4bdbc2e5410a38bf9fb3d534cdfd8536b899e3`）。
+候选眼区为原相机 0 基 `[2040,1220,2160,1300)`；不是屏幕红框的精确错误真值。
+9600 相位有效/9596 深度有效像素，解包裹整数周期索引均为 20，无存活饱和像素；
+调制度中位数 0.6985、闭合误差中位数 0.01332，均通过当前门限；局部深度敏感度约
+`-3.266 mm/rad`，假设 ±2π 分别约造成 -19.66/+21.37 mm 深度变化。
+这些证据支持继续检查细微相位偏差/照明等因素，不构成已确定光学根因或已修复眼部的结论。
+
+读取既有 18 组报告重新核查：每组融合保留/排除点与局部点云分区一致，行向量位姿组合
+最大误差约 `1.14e-13`；1,904,866 输入点独立体素融合为 534,936 点，与原最终 PLY
+逐点误差为 0。候选眼区 2027 个后处理点对其他 17 组的最近距离中位数约 0.090 mm、
+P95 约 0.300 mm，30 点超过 0.5 mm；近邻一致性仍不是形状真值。新工具
+`inspect_phase_roi.py` 只读原图、float32 相位/深度和项目 HDF5 标定，输出质量图、
+标定敏感度及整周误差假设；输出必须是新目录，未对源点云自动删点/抹平。
+
+本轮实际检查：Windows 重建/GUI/static_scan/rotary_scan/online_scan 构建通过，
+重建 CTest 3/3、GUI CTest 7/7 通过；扫描项目未注册 CTest，明确只做构建。
+WSL GCC ARM64 重建、GUI/六项测试目标、三种扫描程序交叉构建与架构检查通过；
+显式 Qt 主机工具路径配置通过。Linux 平台分发测试 4/4、部署布局回归 5/5、
+Cypress 生命周期桩测试、ROI 已知二次模型/导数/±2π/输入不变性测试均通过。
+早期测试中的 Windows 临时目录权限问题已通过把测试临时目录限定到忽略的 build 内解决；
+Cypress 测试改用项目实际 GNU C99 方言暴露 POSIX 声明，没有改编译器、SDK 或驱动功能。
+本轮未做新硬件扫描、烧写新条纹或重标定，也未部署 CPU 程序覆盖已有 Jetson CUDA 后端。
+
+按用户“把代码推送到仓库”的要求，将此前保留的已验证 Linux/Pylon 兼容、Cypress
+生命周期、ttyUSB1 默认及实时预览维护源码一并纳入审查范围；适配器源只清理行尾空格，
+原注释与许可证保留。SDK 及其受限头文件/二进制不上传，本地 SDK 边界已补充到文档；
+旧实验报告、MATLAB 对照实验工具、原图、点云与编译输出继续保留本地。
+新代码和文档的清单以本轮提交为准，本地复查证据位于
+`applications/reconstruction_gui/build/platform-and-quality/`，不提交原始实验产物。
+
+同步目标为开发分支 `codex/platform-entries-and-scan-diagnostics`，不直接推送或合并 main。
+原 SSH 22 端口读取被关闭，已用相同 GitHub 仓库的 HTTPS 成功 fetch 并完成推送预检，
+未修改永久远程 URL、凭据或强制改写历史；实际提交/推送结果以最终 Git 输出为准。
+
 ## 2026-10-27 CUDA 相位解码与重建缓存加速
 
 按用户要求开始利用 Jetson GPU。保留现有采集、运动、深度/点云滤波、ICP、位姿与融合算法；本轮新增可选 CUDA 18 帧 Mono8 相位/Gray 码解码，包含原有饱和、置信度、边界恢复及光学质量判断。CMake 默认仍不要求 CUDA；启用后运行时 `--reconstruction-backend auto|cpu|cuda` 默认 auto，有可用 GPU 时选 CUDA，无可见 GPU 时回退 CPU，显式要求 CUDA 则在不可用时报错，分配/内核执行失败不会静默吞掉。
@@ -113,7 +170,7 @@ GUI 的“一键多视角扫描”会在下次启动任务时调用更新后的�
 
 ## 此前阶段结论（完整扫描状态以 2026-10-27 最新记录为准）
 
-Windows 侧的采集、重建、配准、融合和 GUI 工作流已有较完整的构建与离线数据验证。WSL2 到 Jetson Orin NX 的 ARM64 交叉编译、部署和无硬件自测也已有成功记录。当前不能视为完整硬件移植验收：Jetson 上投影仪 I²C 连接失败、两个 USB 串口均未收到数据，GUI 主窗口及实时扫描尚未完成整机验证。
+Windows 侧的采集、重建、配准、融合和 GUI 工作流已有较完整的构建与离线数据验证。WSL2 到 Jetson Orin NX 的 ARM64 交叉编译、部署和无硬件自测也已有成功记录。Jetson GUI 主窗口与相机预览已有用户运行日志反馈；最新修复后，投影仪桥连接和 I²C 只读回读已实测通过，用户确认新版 GUI 投影仪连接正常、相机默认关闭触发、旋转台默认串口为 ttyUSB1。当前仍不能视为完整硬件移植验收：平台反馈与运动、相机同步采集和实时扫描尚需整机验证。
 
 实时扫描已有“采集与逐组重建并行、达到条件后增量配准”的实现和 Windows 离线回放记录。实时拼接窗口现已接入 GUI 工作区，但当前改动尚未提交，仍需在 Jetson 图形会话及真实硬件扫描中确认运行效果和性能。
 
@@ -192,14 +249,47 @@ python3 3Drr-linux-arm64/tests/host/test_gui_deployment.py
 
 本轮没有重放真实图像、没有在 Jetson 执行新二进制，也没有验证 Jetson 图形会话、DLP I²C、串口接收或真实扫描。当前下一步是恢复 `jetson` SSH 连通性，再执行现有构建/部署/板端验证脚本并检查图形会话，之后按下文顺序排查硬件。
 
+## 2026-10-26 硬件反馈修复（19:38 日志之后）
+
+用户提供最新 Jetson 地址 `192.168.1.106`，通过现有 SSH 身份加 HostName 覆盖成功连接；没有修改或上传 SSH 密钥，也没有自动修改本机 SSH 配置。原 `jetson` 别名仍可能指向旧地址，后续执行脚本前需核对。
+
+本轮改动：
+
+- `applications/reconstruction_gui/main_window.cpp`：启动加载旧设置后将触发模式设为关闭，避免上次保存的开启状态覆盖启动默认值；Linux 初始串口改为 ttyUSB1，枚举刷新保留手动选择，原选项消失时优先选择 ttyUSB1。启动不自动连接或移动设备。
+- `applications/rotary_scan/main.cpp`、`online_scan_linux.cpp`：Linux 命令行默认端口统一为 `/dev/ttyUSB1`，Windows 仍为 COM3。
+- `drivers/DLP3010Ctrl/src/cypress_i2c.c`：补齐非 Windows 平台的 `CyLibraryInit` / `CyLibraryExit` 生命周期，覆盖枚举、打开、配置失败后的清理与重连；权限错误追加 udev 提示。保留原 Windows DLL ABI 适配。
+- `applications/reconstruction_gui/hardware_controls_test.cpp`：回归旧设置保存触发开启时的启动默认值，以及 Linux 串口枚举、手动选择和重新出现时的首选行为。
+- `3Drr-linux-arm64/tests/host/cypress_i2c_lifecycle_test.c`：使用实际适配器与 SDK 桩验证初始化顺序、各阶段失败清理、重复连接/断开及错误消息保留，不访问 USB。
+- `3Drr-linux-arm64/deploy/udev/70-3drr-projector-usb.rules`、`scripts/install-projector-usb-rule.sh` 和根 `.gitignore`：提供并允许跟踪仅匹配 `04b4:000a` 的投影仪访问规则。安装脚本不覆盖已有不同内容的同名规则，只针对匹配设备触发权限更新。
+
+投影仪问题分为两个已经确认的原因：
+
+1. Linux SDK 的 `CyGetListofDevices` 在库未初始化时返回 `CY_ERROR_REQUEST_FAILED=6`，当前适配器此前缺少初始化调用。修复后板端探测不再出现此错误。
+2. 板端 USB 节点原为 root:root、0664，SSH/GUI 用户无法写入，后续 `CyGetDeviceInfo` 返回 `CY_ERROR_ACCESS_DENIED=1`。用户已在 Jetson 终端执行提供的安装脚本；复查节点为 root:plugdev、0660 加 ACL，现有用户属于 plugdev，桥接连接/释放通过。
+
+实际验证与部署：
+
+- Windows GUI、旋转采集和在线扫描 Release 构建通过；GUI CTest 7/7 通过，包含新增的启动默认值回归。
+- ARM64 GUI、六个 GUI 测试程序、static_scan、rotary_scan、online_scan 构建与架构核验通过；已更新部署到 `~/3drr-arm64-validation/gui/`，包含上一轮补齐的后端目录布局。
+- 板端 GUI 六项无硬件测试通过，GUI、平台插件和四个任务后端动态依赖检查通过。Qt offscreen 测试有绘制/尺寸提示，不属于真实窗口渲染验收。
+- WSL 原生 GCC 编译实际 `cypress_i2c.c` 与新生命周期测试，回归通过。
+- 真实投影仪桥连接与释放通过。
+- 真实板端 `static_scan --diagnose-i2c` 通过：GPIO6 总线授权成功，五组读取时序均 PASS；控制器 ID 连续回读为 `0x0B`，OperatingMode 为 `0x02`，RGB LED IDAC 寄存器为 700/700/700（不是 mA），最终 `anyPassed=1 busReleased=1`。没有启动投影、写入 LED 电流或发送旋转台运动命令。
+
+本轮 Windows 日志：GUI/旋转采集 `build/build-hardware-fix-20261026.log`、GUI `build/ctest-hardware-fix-20261026.log`。WSL 日志：`/tmp/3drr-{gui,scanners,target}-hardware-fix-20261026.log` 与 `/tmp/3drr-projector-readonly-20261026.log`。桥接探测的小程序和操作脚本只保留在忽略的 `3Drr-linux-arm64/build/`；编译产物、日志均不提交。
+
+新版部署后，用户已退出旧 GUI 并重启，确认“触发默认关闭、串口默认 ttyUSB1、投影仪连接”三个项目均正常。因此新版 GUI 的默认值和完整投影仪连接已有用户实机确认；实际投影、相机同步采集、平台接收/运动与整机扫描仍未验证。
+
+本轮暂不自动提交：修改涉及进入任务前已有的未提交源码，尤其 `cypress_i2c.c` 本身受全局忽略且没有 Git 基线，无法只通过 Git 暂存本轮增量而不混入既有本地内容。依照 AGENTS.md 保留所有本地修改，不将其整体加入自动提交。本轮无新 commit；当前分支 main，未推送 GitHub。前一轮部署修复提交为 `1674400`。
+
 ## Jetson 硬件现状与未解决问题
 
-用户最近一次提供的 `lsusb` 输出包含：Basler 相机 `2676:ba02`、Cypress DLP3010EVM-LC `04b4:000a`、两个 CP210x USB-UART `10c4:ea60`。用户反馈相机可用；投影仪连接报 I²C 失败；逐个尝试串口均未收到数据。USB 枚举只证明设备被 USB 总线发现，不能证明 DLP I²C 事务或 UART 协议正常。
+用户此前提供的 `lsusb` 输出包含：Basler 相机 `2676:ba02`、Cypress DLP3010EVM-LC `04b4:000a`、两个 CP210x USB-UART `10c4:ea60`。最新日志显示相机 40129339 已连接并启动预览；用户确认 ttyUSB1 为旋转台串口。投影仪此前的 SDK 初始化与 USB 权限问题已按上节修复，桥连接及 I²C 只读事务已实测通过；不能将此等同于实际投影与同步采集验收。
 
 尚未确定的问题：
 
-- DLP I²C：需要结合 GUI 连接阶段日志和 Cypress 返回码，区分设备占用、USB 接口选择、I²C 配置/时序、板端权限或线缆/供电问题。此前 Windows 上的 Cypress ABI 与只读回读修复不能直接证明 Jetson Linux 通信正常。
-- 串口：先用 `/dev/serial/by-id/`、`udevadm info` 和内核日志将两个 CP210x 映射到具体线缆/控制板，再核对设备节点权限、波特率、协议和 TX/RX 接线。当前“无接收数据”尚无根因结论。
+- DLP I²C：最新 Linux 桥连接与只读回读通过，新版 GUI 完整连接也已由用户确认。下一步验证实际投影与相机同步，不再将原 status=6 当作物理 I²C 故障。
+- 串口：用户已确认 ttyUSB1，但尚未验证接收数据与真实运动。后续核对波特率、USART 模式、协议和 TX/RX 接线；打开串口成功不等于平台协议验收。
 - 相机：用户反馈可用；需在最终 Linux GUI/在线扫描版本确认自由运行触发默认值、真实 BMP 保存和长时间采集。
 - 整机扫描：尚需实际运行一键 360° 任务，确认采集、逐组重建、增量配准、实时点云刷新、最终融合及停止/故障恢复的完整链路。
 

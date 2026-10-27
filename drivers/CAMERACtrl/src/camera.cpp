@@ -48,21 +48,21 @@ BaslerCamera::~BaslerCamera()
 //=============================================================================
 // 映射触发源枚举到 Basler 枚举
 //=============================================================================
-Basler_UsbCameraParams::TriggerSourceEnums BaslerCamera::mapTriggerSource(TriggerSource source)
+pylon_compat::CameraParams::TriggerSourceEnums BaslerCamera::mapTriggerSource(TriggerSource source)
 {
     switch (source) {
         case TRIGGER_LINE1:
-            return Basler_UsbCameraParams::TriggerSourceEnums::TriggerSource_Line1;
+            return pylon_compat::CameraParams::TriggerSourceEnums::TriggerSource_Line1;
         case TRIGGER_LINE2:
-            return Basler_UsbCameraParams::TriggerSourceEnums::TriggerSource_Line2;
+            return pylon_compat::CameraParams::TriggerSourceEnums::TriggerSource_Line2;
         case TRIGGER_LINE3:
-            return Basler_UsbCameraParams::TriggerSourceEnums::TriggerSource_Line3;
+            return pylon_compat::CameraParams::TriggerSourceEnums::TriggerSource_Line3;
         case TRIGGER_LINE4:
-            return Basler_UsbCameraParams::TriggerSourceEnums::TriggerSource_Line4;
+            return pylon_compat::CameraParams::TriggerSourceEnums::TriggerSource_Line4;
         case TRIGGER_SOFTWARE:
-            return Basler_UsbCameraParams::TriggerSourceEnums::TriggerSource_Software;
+            return pylon_compat::CameraParams::TriggerSourceEnums::TriggerSource_Software;
         default://默认line3
-            return Basler_UsbCameraParams::TriggerSourceEnums::TriggerSource_Line3;
+            return pylon_compat::CameraParams::TriggerSourceEnums::TriggerSource_Line3;
     }
 }
 
@@ -105,7 +105,7 @@ bool BaslerCamera::init(const CameraParams& params)
         printDeviceInfo();
 
         Pylon::CDeviceInfo deviceInfo;
-        deviceInfo.SetDeviceClass(Pylon::CBaslerUsbInstantCamera::DeviceClass());
+        deviceInfo.SetDeviceClass(pylon_compat::usbDeviceClass());
 
         Pylon::DeviceInfoList_t devices;
         Pylon::CTlFactory::GetInstance().EnumerateDevices(devices);
@@ -115,7 +115,7 @@ bool BaslerCamera::init(const CameraParams& params)
             return false;
         }
 
-        m_camera = new Pylon::CBaslerUsbInstantCamera(
+        m_camera = new pylon_compat::InstantCamera(
             Pylon::CTlFactory::GetInstance().CreateFirstDevice(deviceInfo)
         );
 
@@ -189,11 +189,11 @@ bool BaslerCamera::configureCamera()
 
         // 默认不配置触发模式，等用户调用 enableTriggerMode 再配置
         // 先设置为 Off（自由运行模式）
-        m_camera->TriggerMode.SetValue(Basler_UsbCameraParams::TriggerMode_Off);
+        m_camera->TriggerMode.SetValue(pylon_compat::CameraParams::TriggerMode_Off);
 
         m_camera->ExposureTime.SetValue(m_params.exposureTimeUs);
 
-        m_camera->GainAuto.SetValue(Basler_UsbCameraParams::GainAuto_Off);
+        m_camera->GainAuto.SetValue(pylon_compat::CameraParams::GainAuto_Off);
         m_camera->Gain.SetValue(m_params.gain);
 
         return true;
@@ -224,7 +224,7 @@ bool BaslerCamera::captureSingleShot(const std::string& folderPath, int frameInd
 
     try {
         // 保存当前触发模式
-        bool wasTriggerOn = (m_camera->TriggerMode.GetValue() == Basler_UsbCameraParams::TriggerMode_On);
+        bool wasTriggerOn = (m_camera->TriggerMode.GetValue() == pylon_compat::CameraParams::TriggerMode_On);
 
         // TriggerMode 属于采集参数。先停止抓取再切换到自由运行，
         // 避免相机在外触发抓取期间拒绝写入该节点。
@@ -233,13 +233,13 @@ bool BaslerCamera::captureSingleShot(const std::string& folderPath, int frameInd
             m_isGrabbing = false;
         }
         if (wasTriggerOn) {
-            m_camera->TriggerMode.SetValue(Basler_UsbCameraParams::TriggerMode_Off);
+            m_camera->TriggerMode.SetValue(pylon_compat::CameraParams::TriggerMode_Off);
         }
 
         m_camera->StartGrabbing(Pylon::GrabStrategy_OneByOne, Pylon::GrabLoop_ProvidedByUser);
         m_isGrabbing = true;
 
-        Pylon::CGrabResultPtr grabResult;
+        pylon_compat::GrabResultPtr grabResult;
         bool got = m_camera->RetrieveResult(5000, grabResult, Pylon::TimeoutHandling_ThrowException);
         bool saved = false;
 
@@ -259,7 +259,7 @@ bool BaslerCamera::captureSingleShot(const std::string& folderPath, int frameInd
 
         // 恢复触发模式
         if (wasTriggerOn) {
-            m_camera->TriggerMode.SetValue(Basler_UsbCameraParams::TriggerMode_On);
+            m_camera->TriggerMode.SetValue(pylon_compat::CameraParams::TriggerMode_On);
         }
 
         return got && saved;
@@ -303,8 +303,8 @@ bool BaslerCamera::captureFreeRunBatch(const std::string& folderPath,
             m_isGrabbing = false;
         }
         if (m_camera->TriggerMode.GetValue() !=
-            Basler_UsbCameraParams::TriggerMode_Off) {
-            m_camera->TriggerMode.SetValue(Basler_UsbCameraParams::TriggerMode_Off);
+            pylon_compat::CameraParams::TriggerMode_Off) {
+            m_camera->TriggerMode.SetValue(pylon_compat::CameraParams::TriggerMode_Off);
         }
         m_isTriggerReady = false;
         gCamTriggerReady.store(false);
@@ -314,7 +314,7 @@ bool BaslerCamera::captureFreeRunBatch(const std::string& folderPath,
         m_isGrabbing = true;
 
         size_t saved = 0;
-        Pylon::CGrabResultPtr grabResult;
+        pylon_compat::GrabResultPtr grabResult;
         while (m_isGrabbing && saved < imageCount) {
             bool got = m_camera->RetrieveResult(5000, grabResult,
                                                 Pylon::TimeoutHandling_Return);
@@ -391,10 +391,10 @@ bool BaslerCamera::enableTriggerMode(TriggerSource source)
         }
 
         // 配置触发模式
-        m_camera->TriggerSelector.SetValue(Basler_UsbCameraParams::TriggerSelector_FrameStart);
-        m_camera->TriggerActivation.SetValue(Basler_UsbCameraParams::TriggerActivation_RisingEdge);
+        m_camera->TriggerSelector.SetValue(pylon_compat::CameraParams::TriggerSelector_FrameStart);
+        m_camera->TriggerActivation.SetValue(pylon_compat::CameraParams::TriggerActivation_RisingEdge);
         m_camera->TriggerSource.SetValue(mapTriggerSource(source));
-        m_camera->TriggerMode.SetValue(Basler_UsbCameraParams::TriggerMode_On);
+        m_camera->TriggerMode.SetValue(pylon_compat::CameraParams::TriggerMode_On);
 
         m_camera->TriggerDelay.SetValue(0.0);
         m_camera->LineDebouncerTime.SetValue(10.0);
@@ -448,11 +448,11 @@ void BaslerCamera::stopTriggerMode()
         //    原实现只做 StopGrabbing，并未修改 TriggerMode 节点，相机内部
         //    仍是 TriggerMode=On。程序退出后（或被其它程序再次打开时）相机
         //    仍会等待外部触发信号，表现为"关闭触发模式没有生效"。
-        m_camera->TriggerMode.SetValue(Basler_UsbCameraParams::TriggerMode_Off);
+        m_camera->TriggerMode.SetValue(pylon_compat::CameraParams::TriggerMode_Off);
 
         // 3) 回读校验，确认节点确实已切回自由运行模式
         const auto mode = m_camera->TriggerMode.GetValue();
-        const bool isOff = (mode == Basler_UsbCameraParams::TriggerMode_Off);
+        const bool isOff = (mode == pylon_compat::CameraParams::TriggerMode_Off);
         std::cout << "[Trigger Mode] Disabled. TriggerMode="
                   << (isOff ? "Off" : "On(FAILED!)")
                   << " (readback verify)" << std::endl;
@@ -507,7 +507,7 @@ bool BaslerCamera::captureBatch(const std::string& folderPath, size_t imageCount
         }
 
         size_t saved = 0;
-        Pylon::CGrabResultPtr grabResult;
+        pylon_compat::GrabResultPtr grabResult;
 
         // 读取下一帧并转成 cv::Mat（自动跳过失败帧）。
         // 关键：连续无帧超时达到 noFrameTimeoutMs 后返回 false，
@@ -636,7 +636,7 @@ bool BaslerCamera::captureBatch(const std::string& folderPath, size_t imageCount
 //=============================================================================
 // 保存图片
 //=============================================================================
-bool BaslerCamera::frameToMat(const Pylon::CGrabResultPtr& grabResult,
+bool BaslerCamera::frameToMat(const pylon_compat::GrabResultPtr& grabResult,
                               cv::Mat& out)
 {
     try {
@@ -656,7 +656,7 @@ bool BaslerCamera::frameToMat(const Pylon::CGrabResultPtr& grabResult,
     }
 }
 
-bool BaslerCamera::saveImage(const Pylon::CGrabResultPtr& grabResult,
+bool BaslerCamera::saveImage(const pylon_compat::GrabResultPtr& grabResult,
                              const std::string& filePath)
 {
     try {
@@ -725,8 +725,8 @@ void BaslerCamera::stop()
     // 避免相机退出后仍停留在"等待外部触发"的状态。
     if (m_camera && m_camera->IsOpen()) {
         try {
-            if (m_camera->TriggerMode.GetValue() != Basler_UsbCameraParams::TriggerMode_Off) {
-                m_camera->TriggerMode.SetValue(Basler_UsbCameraParams::TriggerMode_Off);
+            if (m_camera->TriggerMode.GetValue() != pylon_compat::CameraParams::TriggerMode_Off) {
+                m_camera->TriggerMode.SetValue(pylon_compat::CameraParams::TriggerMode_Off);
                 std::cout << "[Camera] TriggerMode reset to Off." << std::endl;
             }
         } catch (const Pylon::GenericException& e) {

@@ -90,6 +90,11 @@ void PointCloudPreviewDialog::openPointCloud(const QString& path) {
     activateWindow();
 }
 
+void PointCloudPreviewDialog::refreshPointCloud(const QString& path) {
+    if (path.trimmed().isEmpty()) return;
+    openPointCloud(path);
+}
+
 void PointCloudPreviewDialog::choosePointCloud() {
     const auto path = QFileDialog::getOpenFileName(this, QStringLiteral("打开点云文件"),
         ui_->filePathEdit->text(), QStringLiteral("PLY 点云 (*.ply);;所有文件 (*.*)"));

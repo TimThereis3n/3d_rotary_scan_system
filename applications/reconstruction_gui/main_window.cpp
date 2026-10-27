@@ -164,6 +164,12 @@ ui_->setupUi(this);
                   "QPushButton:disabled { background: #edf0f2; color: #a0a8b0; border-color: #d4dbe0; }");
 
     loadSettings();
+    // Start in free run even when a previous session saved TriggerMode=On.
+    ui_->cameraTriggerModeCombo->setCurrentIndex(0);
+#ifdef Q_OS_LINUX
+    ui_->serialPortCombo->clear();
+    ui_->serialPortCombo->addItem(QStringLiteral("ttyUSB1"));
+#endif
     syncParameterControlsToHardwarePage();
     // Qt uses logical pixels here; do not size the window from physical monitor pixels.
     if (const auto* display = screen()) {
@@ -894,18 +900,24 @@ const QString tiltOffset = QString::number(parameterArmTiltOffsetSpin_->value())
     TaskPhase phase = TaskPhase::Running;
 
     try {
+        const QString executableSuffix =
+#ifdef Q_OS_WIN
+            QStringLiteral(".exe");
+#else
+            QString();
+#endif
         staticExe = executablePath(root, {
-            QStringLiteral("applications/static_scan/build/Release/static_scan.exe"),
-            QStringLiteral("applications/static_scan/build/static_scan.exe")});
+            QStringLiteral("applications/static_scan/build/Release/static_scan") + executableSuffix,
+            QStringLiteral("applications/static_scan/build/static_scan") + executableSuffix});
         rotaryExe = executablePath(root, {
-            QStringLiteral("applications/rotary_scan/build/Release/rotary_scan.exe"),
-            QStringLiteral("applications/rotary_scan/build/rotary_scan.exe")});
+            QStringLiteral("applications/rotary_scan/build/Release/rotary_scan") + executableSuffix,
+            QStringLiteral("applications/rotary_scan/build/rotary_scan") + executableSuffix});
         onlineExe = executablePath(root, {
-            QStringLiteral("applications/rotary_scan/build/Release/online_scan.exe"),
-            QStringLiteral("applications/rotary_scan/build/online_scan.exe")});
+            QStringLiteral("applications/rotary_scan/build/Release/online_scan") + executableSuffix,
+            QStringLiteral("applications/rotary_scan/build/online_scan") + executableSuffix});
         reconstructionExe = executablePath(root, {
-            QStringLiteral("applications/reconstruction_cpp/build/Release/ICP_reconstruction.exe"),
-            QStringLiteral("applications/reconstruction_cpp/build/ICP_reconstruction.exe")});
+            QStringLiteral("applications/reconstruction_cpp/build/Release/ICP_reconstruction") + executableSuffix,
+            QStringLiteral("applications/reconstruction_cpp/build/ICP_reconstruction") + executableSuffix});
         switch (task) {
         case TaskKind::CaptureSingleGroup: {
             label = QStringLiteral("单组结构光采集");
@@ -1094,6 +1106,11 @@ const QString tiltOffset = QString::number(parameterArmTiltOffsetSpin_->value())
     ui_->captureStatusLabel->setText(usesHardware ? QStringLiteral("采集状态：外部扫描程序准备中")
                                                   : QStringLiteral("采集状态：未参与"));
     appendLog(QStringLiteral("开始任务：") + taskName_);
+    if (task == TaskKind::CaptureAndRebuildRotary) {
+        const QString liveCloud = QDir(taskOutputDirectory_).filePath(QStringLiteral("rotary_icp_live.ply"));
+        showPointCloudPreview(liveCloud);
+        appendLog(QStringLiteral("已打开实时拼接预览，等待首组配准结果。"));
+    }
 
     if (usesHardware && guiOwnsDevice) {
         pendingTaskStart_ = true;
@@ -1298,6 +1315,14 @@ void MainWindow::consumeTaskOutput(bool standardError) {
                 if (taskKind_ == TaskKind::CaptureRotary) finishGroupTiming(group);
             }
         }
+        static const QRegularExpression livePreviewPattern(
+            QStringLiteral("^Live preview:\\s+(.+);\\s*registered=\\d+$"));
+        match = livePreviewPattern.match(normalized);
+        if (match.hasMatch()) refreshLivePointCloud(match.captured(1).trimmed());
+        static const QRegularExpression incrementalPreviewPattern(
+            QStringLiteral("^\\[Incremental ICP\\] processed .*output=(.+)$"));
+        match = incrementalPreviewPattern.match(normalized);
+        if (match.hasMatch()) refreshLivePointCloud(match.captured(1).trimmed());
     }
 }
 
@@ -1664,6 +1689,12 @@ void MainWindow::connectHardwareBackend() {
         ui_->serialPortCombo->addItems(ports);
         const int previous = ui_->serialPortCombo->findText(selected, Qt::MatchFixedString);
         if (previous >= 0) ui_->serialPortCombo->setCurrentIndex(previous);
+#ifdef Q_OS_LINUX
+        else {
+            const int preferred = ui_->serialPortCombo->findText(QStringLiteral("ttyUSB1"), Qt::MatchFixedString);
+            if (preferred >= 0) ui_->serialPortCombo->setCurrentIndex(preferred);
+        }
+#endif
         if (ports.isEmpty()) ui_->serialPortCombo->addItem(QStringLiteral("未发现串口"));
     });
     connect(hardware_, &HardwareBackend::serialState, this,
@@ -1890,6 +1921,11 @@ void MainWindow::showPointCloudPreview(const QString& filePath) {
     if (!pointCloudPreview_) pointCloudPreview_ = new PointCloudPreviewDialog(this);
     pointCloudPreview_->openPointCloud(filePath);
     appendLog(QStringLiteral("已打开点云预览：") + filePath);
+}
+
+void MainWindow::refreshLivePointCloud(const QString& path) {
+    if (!pointCloudPreview_) pointCloudPreview_ = new PointCloudPreviewDialog(this);
+    pointCloudPreview_->refreshPointCloud(path);
 }
 
 void MainWindow::setCameraPreviewImage(const QImage& image) {

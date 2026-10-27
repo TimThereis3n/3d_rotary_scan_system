@@ -1,5 +1,4 @@
-#include <pylon/PylonIncludes.h>
-#include <pylon/usb/BaslerUsbInstantCamera.h>
+#include "pylon_camera_compat.h"
 #include "camera_parameters.h"
 #include <iostream>
 #include <stdexcept>
@@ -71,8 +70,8 @@ void describeDelay(GenApi::INodeMap& nodes, const char* state) {
 // change projection or move the platform. Restore the original trigger mode.
 void probeCamera() {
     Pylon::CDeviceInfo info;
-    info.SetDeviceClass(Pylon::CBaslerUsbInstantCamera::DeviceClass());
-    Pylon::CBaslerUsbInstantCamera camera(Pylon::CTlFactory::GetInstance().CreateFirstDevice(info));
+    info.SetDeviceClass(pylon_compat::usbDeviceClass());
+    pylon_compat::InstantCamera camera(Pylon::CTlFactory::GetInstance().CreateFirstDevice(info));
     camera.Open();
     auto& nodes = camera.GetNodeMap();
     GenApi::CEnumerationPtr mode(nodes.GetNode("TriggerMode"));

@@ -53,6 +53,7 @@ private:
     void waitForHardwareRelease(int attemptsLeft);
     void updateTaskControls();
     void publishTaskOutputs(bool complete);
+    void refreshLivePointCloud(const QString& path);
     void updateGroupStatus(int groupNumber, int column, const QString& status);
     void chooseDirectory(const QString& title, class QLineEdit* target);
 void saveSettings();

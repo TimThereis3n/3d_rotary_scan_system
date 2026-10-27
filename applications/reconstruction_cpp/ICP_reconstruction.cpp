@@ -2328,6 +2328,26 @@ std::vector<Point3f> mergeRegisteredGroups(const recon::ScanResult& scan) {
     return merged;
 }
 
+void writeLivePreview(const recon::ScanResult& scan, const ProgramOptions& options) {
+    if (scan.registeredCount == 0) return;
+    const auto merged = mergeRegisteredGroups(scan);
+    // Keep the interactive preview bounded while preserving the same global
+    // poses and group membership used by the final fusion.
+    const double previewVoxel = std::max(0.5, options.finalFusionVoxelMM);
+    const auto preview = voxelAverage(merged, previewVoxel);
+    const fs::path temporary = options.outputDirectory / "rotary_icp_live.ply.tmp";
+    const fs::path target = options.outputDirectory / "rotary_icp_live.ply";
+    writeBinaryPly(temporary, preview);
+    std::error_code error;
+    fs::remove(target, error);
+    error.clear();
+    fs::rename(temporary, target, error);
+    if (error) {
+        fs::remove(temporary);
+        throw std::runtime_error("Failed to publish live preview PLY: " + error.message());
+    }
+}
+
 recon::VisibilityMeasurements loadVisibilityMeasurements(const recon::ScanGroup& reference,
     const CameraCalibration& camera, const fs::path& mapsDirectory, const fs::path& imageRoot,
     const recon::VisibilityDepthLoader& depthLoader) {
@@ -2816,7 +2836,7 @@ int runFullScan(const ProgramOptions& options) {
         scanOptions.registration.axis = *options.rotationAxis;
         scanOptions.estimateRotationAxis = false;
     }
-    std::size_t writtenAttempts = 0, printedEvents = 0;
+    std::size_t writtenAttempts = 0, printedEvents = 0, liveRegisteredCount = 0;
     const auto observer = [&](const recon::ScanResult& scan) {
         if (cancellationRequested()) throw std::runtime_error("Scan cancelled between registration events.");
         while (writtenAttempts < scan.attempts.size()) {
@@ -2838,6 +2858,13 @@ int runFullScan(const ProgramOptions& options) {
             const auto& e = scan.events[printedEvents++];
             std::cout << "State group_" << e.groupId << ": " << recon::statusName(e.from) << " -> "
                 << recon::statusName(e.to) << "; " << e.reason << std::endl;
+        }
+        if (scan.registeredCount > liveRegisteredCount) {
+            writeLivePreview(scan, options);
+            liveRegisteredCount = scan.registeredCount;
+            std::cout << "Live preview: "
+                      << fs::absolute(options.outputDirectory / "rotary_icp_live.ply").string()
+                      << "; registered=" << liveRegisteredCount << std::endl;
         }
         output.elapsedSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count();
         saveScanReports(scan, options, output, options.outputDirectory);
@@ -3376,9 +3403,19 @@ int runPipeline(const ProgramOptions& options) {
                     snapshot.elapsedSeconds = seconds();
                     auto merged = mergeRegisteredGroups(current);
                     if (!merged.empty()) {
-                        auto cloud = voxelAverage(merged, options.finalFusionVoxelMM);
+                        const double previewVoxel = std::max(0.5, options.finalFusionVoxelMM);
+                        auto cloud = voxelAverage(merged, previewVoxel);
                         snapshot.finalPly = liveDirectory / "rotary_icp_live.ply";
-                        writeBinaryPly(snapshot.finalPly, cloud);
+                        const fs::path temporary = liveDirectory / "rotary_icp_live.ply.tmp";
+                        writeBinaryPly(temporary, cloud);
+                        std::error_code publishError;
+                        fs::remove(snapshot.finalPly, publishError);
+                        publishError.clear();
+                        fs::rename(temporary, snapshot.finalPly, publishError);
+                        if (publishError) {
+                            fs::remove(temporary);
+                            throw std::runtime_error("Failed to publish incremental live preview: " + publishError.message());
+                        }
                         snapshot.written = true;
                         snapshot.fusionInputPoints = merged.size();
                         snapshot.finalPoints = cloud.size();
