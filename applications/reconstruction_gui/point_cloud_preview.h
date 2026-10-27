@@ -16,11 +16,14 @@ class PointCloudPreviewDialog final : public QDialog {
     Q_OBJECT
 
 public:
-    explicit PointCloudPreviewDialog(QWidget* parent = nullptr);
+    explicit PointCloudPreviewDialog(QWidget* parent = nullptr, bool embedded = false);
     ~PointCloudPreviewDialog() override;
 
     void openPointCloud(const QString& path);
     void refreshPointCloud(const QString& path);
+
+public slots:
+    void reject() override;
 
 private:
     void choosePointCloud();
@@ -33,6 +36,7 @@ private:
     QString loadMessage_ = QStringLiteral("未加载点云");
     QString loadingPath_;
     QString queuedPath_;
+    bool embedded_ = false;
     PointCloudViewer* viewer_ = nullptr;
     QComboBox* groupCombo_ = nullptr;
     QFutureWatcher<PointCloudLoadResult>* loadWatcher_ = nullptr;

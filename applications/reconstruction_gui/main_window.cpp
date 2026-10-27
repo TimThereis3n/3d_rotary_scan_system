@@ -133,6 +133,9 @@ MainWindow::MainWindow(QWidget* parent)
     : QMainWindow(parent), ui_(new Ui::MainWindow) {
 ui_->setupUi(this);
     buildParameterPage();
+    pointCloudPreview_ = new PointCloudPreviewDialog(ui_->mainPages, true);
+    pointCloudPreview_->setObjectName(QStringLiteral("pointCloudPreviewPage"));
+    ui_->mainPages->addTab(pointCloudPreview_, QStringLiteral("点云预览"));
     ledCurrentDialog_ = new LedCurrentDialog(this);
     ui_->hardwarePageLayout->setColumnStretch(0, 39);
     ui_->hardwarePageLayout->setColumnStretch(1, 23);
@@ -1918,13 +1921,12 @@ void MainWindow::openGroupPointCloud(int groupNumber) {
 }
 
 void MainWindow::showPointCloudPreview(const QString& filePath) {
-    if (!pointCloudPreview_) pointCloudPreview_ = new PointCloudPreviewDialog(this);
+    ui_->mainPages->setCurrentWidget(pointCloudPreview_);
     pointCloudPreview_->openPointCloud(filePath);
     appendLog(QStringLiteral("已打开点云预览：") + filePath);
 }
 
 void MainWindow::refreshLivePointCloud(const QString& path) {
-    if (!pointCloudPreview_) pointCloudPreview_ = new PointCloudPreviewDialog(this);
     pointCloudPreview_->refreshPointCloud(path);
 }
 

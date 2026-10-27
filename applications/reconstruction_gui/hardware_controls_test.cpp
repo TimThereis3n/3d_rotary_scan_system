@@ -1,11 +1,14 @@
 #include "led_current_dialog.h"
 #include "main_window.h"
+#include "point_cloud_preview.h"
+#include "point_cloud_viewer.h"
 #include "task_paths.h"
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDir>
 #include <QDoubleSpinBox>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFontDatabase>
 #include <QGridLayout>
@@ -13,6 +16,7 @@
 #include <QHBoxLayout>
 #include <QIcon>
 #include <QLabel>
+#include <QKeyEvent>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QRect>
@@ -20,12 +24,22 @@
 #include <QSpinBox>
 #include <QTabWidget>
 #include <QTemporaryDir>
+#include <QThread>
 #include <iostream>
 #include <stdexcept>
 namespace {
 void check(bool value, const char *reason) {
     if (!value)
         throw std::runtime_error(reason);
+}
+template <typename Predicate> bool waitFor(Predicate ready) {
+    QElapsedTimer timer;
+    timer.start();
+    while (!ready() && timer.elapsed() < 15000) {
+        QCoreApplication::processEvents();
+        QThread::msleep(10);
+    }
+    return ready();
 }
 } // namespace
 int main(int argc, char *argv[]) {
@@ -129,8 +143,16 @@ int main(int argc, char *argv[]) {
         auto *servoWriteStatus = window.findChild<QLabel *>("servoWriteStatus");
         auto *reconstructionWriteStatus = window.findChild<QLabel *>("reconstructionWriteStatus");
         auto *icpWriteStatus = window.findChild<QLabel *>("icpWriteStatus");
-        check(pages && pages->count() == 3 && pages->tabText(2) == QStringLiteral("参数配置"),
-              "parameter configuration is a separate third page");
+        check(pages && pages->count() == 4 && pages->tabText(2) == QStringLiteral("参数配置") &&
+                  pages->tabText(3) == QStringLiteral("点云预览"),
+              "parameter and point cloud pages follow the existing hardware and reconstruction pages");
+        auto *previewPage = window.findChild<PointCloudPreviewDialog *>("pointCloudPreviewPage");
+        auto *viewer = previewPage ? previewPage->findChild<PointCloudViewer *>("pointCloudViewer") : nullptr;
+        auto *previewInfo = previewPage ? previewPage->findChild<QLabel *>("fileInfoLabel") : nullptr;
+        check(previewPage && viewer && previewInfo && pages->widget(3) == previewPage && !previewPage->isWindow(),
+              "point cloud preview is embedded in the main tab widget");
+        check(previewPage->findChild<QPushButton *>("closeButton")->isHidden(),
+              "embedded preview has no dialog close action");
         check(resultsLayout && resultsLayout->stretch(1) == resultsLayout->stretch(0),
               "reconstruction results use two equally sized columns");
         bool duplicateReconstructionParameters = false;
@@ -160,7 +182,8 @@ int main(int argc, char *argv[]) {
 
         check(cameraWriteStatus->text().contains(QStringLiteral("配置已写入")) &&
                   window.findChild<QLabel *>("singleExposureCurrentLabel")->text().contains(QStringLiteral("72000 μs")),
-              "single-view exposure write shows current value and disconnected-device result");
+              qPrintable(QStringLiteral("single-view exposure write: %1; %2")
+                  .arg(cameraWriteStatus->text(), window.findChild<QLabel *>("singleExposureCurrentLabel")->text())));
         multiExposure->setValue(90000);
         writeMultiExposure->click();
         check(window.findChild<QLabel *>("multiExposureCurrentLabel")->text().contains(QStringLiteral("90000 μs")),
@@ -314,6 +337,55 @@ int main(int argc, char *argv[]) {
               "channel writes are disabled while projection is active");
         emit backend->projectorProjectionState(false);
         ledDialog->hide();
+        const auto previewPath = taskInputs.filePath(QStringLiteral("预览点云.ply"));
+        {
+            QFile cloud(previewPath);
+            check(cloud.open(QIODevice::WriteOnly) && cloud.write(
+                "ply\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\n"
+                "property float z\nend_header\n0 0 0\n1 0 0\n0 1 1\n") > 0,
+                "create point cloud page fixture");
+        }
+        window.showPointCloudPreview(previewPath);
+        check(pages->currentWidget() == previewPage && waitFor([&] { return viewer->pointCount() == 3; }),
+              "opening a point cloud selects the preview page and loads it asynchronously");
+        previewPage->reject();
+        check(!previewPage->isHidden() && pages->currentWidget() == previewPage,
+              "Escape cannot dismiss the embedded preview page");
+        const auto missingPreview = taskInputs.filePath(QStringLiteral("missing.ply"));
+        window.showPointCloudPreview(missingPreview);
+        check(viewer->pointCount() == 0 && previewInfo->text().contains(QStringLiteral("文件不存在")),
+              "a missing file clears the previous cloud and explains the error");
+        auto *previewPathEdit = previewPage->findChild<QLineEdit *>("filePathEdit");
+        check(previewPathEdit && !previewPathEdit->isReadOnly(), "point cloud path can be entered manually");
+        previewPathEdit->setText(previewPath);
+        QKeyEvent openFromPath(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+        QCoreApplication::sendEvent(previewPathEdit, &openFromPath);
+        check(waitFor([&] { return viewer->pointCount() == 3; }), "Return loads the entered point cloud path");
+        pages->setCurrentIndex(0);
+        previewPage->refreshPointCloud(previewPath);
+        previewPage->refreshPointCloud(missingPreview);
+        previewPage->refreshPointCloud(previewPath);
+        check(waitFor([&] { return viewer->pointCount() == 3; }) && pages->currentIndex() == 0 &&
+                  previewPage->isHidden(),
+              "live refresh keeps the latest request without showing or selecting a hidden page");
+        pages->setCurrentWidget(previewPage);
+        check(viewer->pointCount() == 3 && !previewPage->isHidden(),
+              "switching back to the preview retains the loaded cloud");
+        pages->setCurrentIndex(0);
+        if (argc >= 4 && QString::fromLocal8Bit(argv[1]) == QStringLiteral("--point-cloud-screenshot")) {
+            emit backend->projectorState(false, false);
+            window.resize(argc >= 5 ? QString::fromLocal8Bit(argv[4]).toInt() : 1360,
+                          argc >= 6 ? QString::fromLocal8Bit(argv[5]).toInt() : 900);
+            window.showPointCloudPreview(QString::fromLocal8Bit(argv[3]));
+            window.show();
+            check(waitFor([&] { return viewer->pointCount() > 0 && viewer->renderingReady(); }),
+                  "embedded point cloud loads and initializes OpenGL in the main window");
+            check(viewer->isVisible() && !viewer->grabFramebuffer().isNull(),
+                  "embedded preview produces an OpenGL framebuffer");
+            app.processEvents();
+            check(window.grab().save(QString::fromLocal8Bit(argv[2])), "point cloud page screenshot");
+            std::cout << "Embedded preview points: " << viewer->pointCount() << '\n';
+        }
         if (argc >= 3 && QString::fromLocal8Bit(argv[1]) == QStringLiteral("--reconstruction-screenshot")) {
             emit backend->projectorState(false, false);
             window.resize(argc >= 4 ? QString::fromLocal8Bit(argv[3]).toInt() : 1360,

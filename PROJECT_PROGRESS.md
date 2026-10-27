@@ -4,6 +4,45 @@
 
 项目：结构光三维重建与旋转扫描系统
 
+## 2026-10-27 内置点云预览页
+
+主窗口新增第四个“点云预览”标签页，复用现有 PCL 异步加载和 Qt OpenGL 组件。
+页内“打开 PLY…”、路径框回车、文件菜单、逐组“查看”和重建成功预览共用此页。
+支持 ASCII/二进制 PLY、旋转/平移/缩放、重置视角、坐标轴、颜色与点大小、截图；
+可用的逐组 PLY 与位姿仍按原报告加载。页签切换保留点云，实时刷新只更新数据、
+不抢回页签，嵌入模式隐藏关闭按钮并忽略 Escape 的对话框关闭行为。
+没有改动重建、ICP、融合、坐标变换或渲染算法。
+
+修改文件：`applications/reconstruction_gui/main_window.cpp`、
+`point_cloud_preview.{h,cpp}`、`hardware_controls_test.cpp`、GUI `README.md`
+和本进度文件。回归覆盖第四页嵌入、打开后切页、手动输入路径并按回车、异步加载、错误清空、连续请求
+取最新文件、后台刷新保留当前页及再次进入保留点云；保留原独立预览渲染测试。
+异步测试安排在既有设备状态测试之后，避免事件循环提前处理启动枚举的 busy 信号，
+导致原有“设备未连接时保存曝光”检查出现时序干扰。
+
+实际验证：
+
+- Windows：沿用现有 VS2022/MSVC x64 Release、Qt 6.5.3、PCL，单进程构建通过，
+  GUI CTest 7/7 通过；使用历史 David 融合结果在主窗口实际显示并保存截图，
+  当前融合组显示 534,936 点，其余可用组按原报告加载。
+- ARM64：沿用 WSL 现有 GCC/sysroot/Qt 交叉工具链，GUI 和六个测试程序构建通过。
+- Jetson：六项测试全部通过；在已有 X11 图形会话中，原独立预览和新嵌入页的
+  OpenGL 实际渲染均通过。新页加载 `once_rotary/rotary_icp_merged.ply` 的 532,582 点。
+  测试没有执行采集、投影或旋转运动，本轮不代表新的硬件扫描验收。
+
+已仅更新 Jetson `~/3drr-arm64-validation/gui/` 下 GUI 与测试二进制；旧版备份在
+`backups/preview-page-20261027-173928/`。用户重启原 `run-gui.sh` 即可看到新页。
+更新后 GUI SHA-256 为 `1fc380d90e8b01f6d92d35b5acd11dd5babf5fcbe8859ee70f0de71e41fc1384`。
+CUDA 重建后端未替换，更新前后 SHA-256 均为
+`4009a85cba3fc55e491532e3da56c9970c729be645c041adf43d0575e0df4086`。
+没有上传 SDK、点云、原图、标定或编译产物到 Git。
+
+本地测试日志与两端截图位于忽略目录
+`applications/reconstruction_gui/build/preview-page/`；ARM64 构建日志为 WSL
+`/tmp/3drr-preview-page-build.log`，板端测试日志与截图位于 GUI 目录下
+`preview-page-20261027-174219/`。本地临时部署脚本只替换 GUI，避免调用
+整包部署脚本覆盖 CUDA 后端。
+
 ## 2026-10-27 平台入口、交叉编译笔记与扫描质量核查
 
 用户确认采用两个平台入口、共用核心源码的布局。新增 `Windows/{README.md,build.ps1}`

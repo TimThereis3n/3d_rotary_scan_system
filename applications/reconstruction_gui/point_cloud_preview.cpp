@@ -8,6 +8,7 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFutureWatcher>
+#include <QLineEdit>
 #include <QPushButton>
 #include <QSlider>
 #include <QtConcurrent/QtConcurrentRun>
@@ -17,9 +18,15 @@
 #include <QSignalBlocker>
 #include <utility>
 
-PointCloudPreviewDialog::PointCloudPreviewDialog(QWidget* parent)
-    : QDialog(parent), ui_(new Ui::PointCloudPreviewDialog) {
+PointCloudPreviewDialog::PointCloudPreviewDialog(QWidget* parent, bool embedded)
+    : QDialog(parent), embedded_(embedded), ui_(new Ui::PointCloudPreviewDialog) {
     ui_->setupUi(this);
+    ui_->filePathEdit->setReadOnly(false);
+    for (auto* button : findChildren<QPushButton*>()) button->setAutoDefault(false);
+    if (embedded_) {
+        setWindowFlags(Qt::Widget);
+        ui_->closeButton->hide();
+    }
 
     ui_->viewerLayout->removeWidget(ui_->viewerPlaceholder);
     delete ui_->viewerPlaceholder;
@@ -48,6 +55,9 @@ PointCloudPreviewDialog::PointCloudPreviewDialog(QWidget* parent)
     connect(loadWatcher_, &QFutureWatcher<PointCloudLoadResult>::finished,
             this, &PointCloudPreviewDialog::finishPointCloudLoad);
     connect(ui_->openFileButton, &QPushButton::clicked, this, &PointCloudPreviewDialog::choosePointCloud);
+    connect(ui_->filePathEdit, &QLineEdit::returnPressed, this, [this] {
+        openPointCloud(ui_->filePathEdit->text().trimmed());
+    });
     connect(ui_->closeButton, &QPushButton::clicked, this, &QDialog::close);
     connect(ui_->resetViewButton, &QPushButton::clicked, this, [this] {
         ui_->showAxesCheck->setChecked(true);
@@ -78,6 +88,11 @@ PointCloudPreviewDialog::~PointCloudPreviewDialog() {
     delete ui_;
 }
 
+void PointCloudPreviewDialog::reject() {
+    // Escape closes a standalone preview, but must not hide a tab page.
+    if (!embedded_) QDialog::reject();
+}
+
 void PointCloudPreviewDialog::openPointCloud(const QString& path) {
     if (path.trimmed().isEmpty()) {
         choosePointCloud();
@@ -85,9 +100,11 @@ void PointCloudPreviewDialog::openPointCloud(const QString& path) {
     }
     ui_->filePathEdit->setText(path);
     updateFileInfo(path);
-    show();
-    raise();
-    activateWindow();
+    if (!embedded_) {
+        show();
+        raise();
+        activateWindow();
+    }
 }
 
 void PointCloudPreviewDialog::refreshPointCloud(const QString& path) {
