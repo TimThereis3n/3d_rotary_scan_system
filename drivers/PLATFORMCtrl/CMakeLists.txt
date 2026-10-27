@@ -40,6 +40,15 @@ elseif(UNIX)
     target_link_libraries(platform_core pthread)
 endif()
 
+include(CTest)
+if(BUILD_TESTING AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_executable(serial_port_path_test tests/serial_port_path_test.cpp)
+    target_link_libraries(serial_port_path_test platform_core)
+    set_property(TARGET serial_port_path_test APPEND_STRING PROPERTY LINK_FLAGS " -Wl,--wrap=open")
+    add_test(NAME serial_port_path_test COMMAND serial_port_path_test)
+    set_tests_properties(serial_port_path_test PROPERTIES TIMEOUT 15)
+endif()
+
 #=============================================================================
 # Sample Applications
 #=============================================================================

@@ -1,8 +1,26 @@
 # 项目进度与交接记录
 
-更新日期：2026-10-26
+更新日期：2026-10-27
 
 项目：结构光三维重建与旋转扫描系统
+
+## 2026-10-27 一键多视角扫描串口路径修复
+
+用户提供的两次扫描日志均在 `[SerialPort] Failed to open ttyUSB1` 后退出：采集退出码为 1，24 组全部 Cancelled、重建 0/24，尚未进入真实重建或 ICP。GUI 能手动打开同一串口，是因为 Qt 接受 `ttyUSB1` 简称；Linux 扫描驱动此前直接调用 `open("ttyUSB1", ...)`，把它当作工作目录下的相对文件，而不是 `/dev/ttyUSB1`。
+
+本轮最小修改：
+
+- `drivers/PLATFORMCtrl/src/platform.cpp`：仅在 Linux 串口打开入口将无路径分隔符的名称补为 `/dev/<名称>`，保留完整设备路径、by-id 路径及带路径分隔符的相对路径；失败日志追加实际打开路径、系统错误和 errno。Windows 串口分支及采集、运动、重建和配准算法不变。
+- `drivers/PLATFORMCtrl/tests/serial_port_path_test.cpp`、该驱动 `CMakeLists.txt`：新增 Linux CTest，使用真实伪终端和限定测试路径的 open 包装器，覆盖串口简称、完整路径、by-id、相对路径及缺失设备错误；不访问真实硬件，也不发送运动命令。
+- 根 `.gitignore`：精确允许跟踪新测试；本进度文档记录定位与验证结果。
+
+验证：WSL GCC 原生 CTest 1/1 通过；同一回归测试在旧版实现上按预期失败，确认覆盖本次缺陷。ARM64 扫描构建通过，Windows VS2022 Release 的旋转/在线扫描构建通过；存在原有未使用参数警告，没有通过更改协议或 SDK 掩盖问题。
+
+修复后的 `rotary_scan` 已部署到 Jetson `192.168.1.106` 的 `~/3drr-arm64-validation/gui/applications/rotary_scan/build/`，原程序按 `rotary_scan.before-serial-path-fix-*` 备份。部署前后 SHA-256 一致；板端伪终端回归通过。确认 ttyUSB1 未被占用后，分别以 `ttyUSB1`、`/dev/ttyUSB1` 打开并关闭真实串口均通过，没有发送任何字节、投影或运动命令；尚未重新执行完整 24 组硬件扫描。
+
+GUI 的“一键多视角扫描”会在下次启动任务时调用更新后的后端，无需重启 GUI。此前失败结果目录已有 `pipeline_run.json` 等报告，因此继续拒绝复用非空目录是数据保护行为；重试应选新的空结果目录，不能为重试而自动删除旧报告。原采集退出/取消处理保持不变。
+
+本地构建、测试和部署日志位于 `applications/reconstruction_gui/build/serial-path-fix/`，均不提交。当前分支 main；仅提交本轮可明确区分的驱动修复、测试及文档增量，其他既有修改继续保留，按 AGENTS.md 不自动推送。
 
 ## 2026-10-26 重建页排版与标题调整
 

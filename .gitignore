@@ -73,6 +73,7 @@ compile_commands.json
 !/drivers/CAMERACtrl/src/camera.cpp
 !/drivers/PLATFORMCtrl/include/platform.h
 !/drivers/PLATFORMCtrl/src/platform.cpp
+!/drivers/PLATFORMCtrl/tests/serial_port_path_test.cpp
 !/drivers/DHPositionPlatformCtrl/include/platform.h
 !/drivers/DHPositionPlatformCtrl/src/platform.cpp
 !/drivers/DLP3010Ctrl/include/dlp_control.h

@@ -204,6 +204,7 @@ void SerialPort::flush()
 #include <unistd.h>
 #include <termios.h>
 #include <sys/ioctl.h>
+#include <cerrno>
 
 SerialPort::SerialPort()
     : m_fd(-1)
@@ -220,9 +221,15 @@ bool SerialPort::open(const std::string& port, int baudrate)
 {
     if (m_isOpen) close();
 
-    m_fd = ::open(port.c_str(), O_RDWR | O_NOCTTY | O_NDELAY);
+    // Qt enumerates Linux ports as names such as ttyUSB1. Native callers may
+    // also supply absolute /dev paths or relative paths to a test device.
+    const std::string fullPort = !port.empty() && port.find('/') == std::string::npos
+        ? "/dev/" + port : port;
+    m_fd = ::open(fullPort.c_str(), O_RDWR | O_NOCTTY | O_NDELAY);
     if (m_fd < 0) {
-        std::cerr << "[SerialPort] Failed to open " << port << std::endl;
+        const int error = errno;
+        std::cerr << "[SerialPort] Failed to open " << fullPort
+                  << ": " << std::strerror(error) << " (errno=" << error << ")" << std::endl;
         return false;
     }
 
@@ -261,7 +268,7 @@ bool SerialPort::open(const std::string& port, int baudrate)
     }
 
     m_isOpen = true;
-    std::cout << "[SerialPort] Opened " << port << " at 115200 baud" << std::endl;
+    std::cout << "[SerialPort] Opened " << fullPort << " at 115200 baud" << std::endl;
     return true;
 }
 
