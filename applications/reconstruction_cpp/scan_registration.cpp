@@ -458,6 +458,24 @@ void finalizeIncrementalScan(ScanResult& scan, const ScanOptions& options, ScanO
     if (observer) observer(scan);
 }
 
+RowTransform initialCoarsePose(const ScanGroup& source, const ScanGroup& anchor,
+                              const RegistrationOptions& options) {
+    const auto& s = source.icpPoints.rows() ? source.icpPoints : source.localPoints;
+    const auto& a = anchor.icpPoints.rows() ? anchor.icpPoints : anchor.localPoints;
+    if (!s.rows() || !a.rows() || !s.allFinite() || !a.allFinite())
+        throw std::runtime_error("Initial coarse export requires finite nonempty source and anchor clouds");
+    RowTransform result;
+    if (source.poseValid && anchor.poseValid)
+        result.R = source.nominalPoseR * anchor.nominalPoseR.transpose();
+    else
+        result.R = axisAngleMatrix(options.axis, options.direction * options.nominalStepDeg * (source.id-anchor.id));
+    // Match the solver's initial centroid translation, evaluated directly
+    // against the common anchor; no adjacent-pose accumulation or ICP correction.
+    result.t = a.colwise().mean() - s.colwise().mean() * result.R;
+    if (!rigid(result)) throw std::runtime_error("Initial coarse export produced an invalid rigid pose");
+    return result;
+}
+
 std::vector<ScanResult> runScanSelfTests() {
     const auto require=[](bool value,const char* message){if(!value) throw std::runtime_error(message);};
     Points world(120,3);
@@ -524,6 +542,21 @@ std::vector<ScanResult> runScanSelfTests() {
     require(!unresolved.complete && unresolved.registeredCount==2 && unresolved.groups[1].status==GroupStatus::Failed &&
         unresolved.groups[1].localPoints.rows()==world.rows() && unresolved.groups[1].attemptIndices.size()==2 &&
         fusionGroupIds(unresolved)==std::vector<int>({18,20}),"Failed group was discarded, merged or misreported");
+    const auto savedLocal = groups[1].localPoints;
+    const auto coarse = initialCoarsePose(groups[1],groups[0],options.registration);
+    require((transformPoints(groups[1].localPoints,coarse)-world).cwiseAbs().maxCoeff()<1e-8,
+            "Initial coarse export has wrong legacy direction or centroid translation");
+    auto scheduledAnchor=groups[0],scheduledSource=groups[1];
+    scheduledAnchor.poseValid=scheduledSource.poseValid=true;
+    scheduledAnchor.nominalPoseR=axisAngleMatrix(Eigen::Vector3d::UnitX(),15.0);
+    scheduledSource.nominalPoseR=coarse.R*scheduledAnchor.nominalPoseR;
+    const auto scheduled=initialCoarsePose(scheduledSource,scheduledAnchor,options.registration);
+    require((scheduled.R-coarse.R).norm()<1e-10 && (scheduled.t-coarse.t).norm()<1e-10,
+            "Initial coarse export repeats anchor rotation or reverses scheduled pose order");
+    const auto anchorPose=initialCoarsePose(scheduledAnchor,scheduledAnchor,options.registration);
+    require((anchorPose.R-Eigen::Matrix3d::Identity()).norm()<1e-10 && anchorPose.t.norm()<1e-10 &&
+            (groups[1].localPoints-savedLocal).norm()==0,
+            "Initial coarse export changes anchor or source local coordinates");
     auto invalidGroups=groups; invalidGroups[0].localPoints(0,0)=5001.0;
     auto invalid=registerScan(invalidGroups,options);
     require(!invalid.complete && invalid.registeredCount==0 && invalid.attempts.empty(),"Invalid anchor used as a reference");

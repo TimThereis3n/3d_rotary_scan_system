@@ -31,15 +31,17 @@ if(CMAKE_CROSSCOMPILING AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     find_package(PCL CONFIG REQUIRED COMPONENTS common
         HINTS ${_GUI_PCL_HINTS}
         PATH_SUFFIXES share/pcl lib/cmake/pcl lib/cmake/PCL cmake)
-    find_library(GUI_PCL_IO_LIBRARY NAMES pcl_io HINTS ${PCL_LIBRARY_DIRS} REQUIRED)
-    list(APPEND PCL_LIBRARIES ${GUI_PCL_IO_LIBRARY})
+    foreach(_component io filters features search kdtree surface)
+        find_library(GUI_PCL_${_component}_LIBRARY NAMES pcl_${_component} HINTS ${PCL_LIBRARY_DIRS} REQUIRED)
+        list(APPEND PCL_LIBRARIES ${GUI_PCL_${_component}_LIBRARY})
+    endforeach()
     find_library(GUI_OPENNI_LIBRARY NAMES OpenNI
         PATHS "${CMAKE_SYSROOT}/usr/lib" NO_DEFAULT_PATH)
     if(GUI_OPENNI_LIBRARY)
         list(APPEND PCL_LIBRARIES ${GUI_OPENNI_LIBRARY})
     endif()
 else()
-    find_package(PCL CONFIG REQUIRED COMPONENTS common io
+    find_package(PCL CONFIG REQUIRED COMPONENTS common io filters features search kdtree surface
         HINTS ${_GUI_PCL_HINTS}
         PATH_SUFFIXES share/pcl lib/cmake/pcl lib/cmake/PCL cmake)
 endif()
@@ -60,7 +62,7 @@ function(copy_gui_pcl_runtime target)
         return()
     endif()
     foreach(_config IN ITEMS RELEASE DEBUG)
-        foreach(_component IN ITEMS IO COMMON)
+        foreach(_component IN ITEMS IO COMMON FILTERS FEATURES SEARCH KDTREE SURFACE)
             set(_library "${PCL_${_component}_LIBRARY}")
             if(_config STREQUAL "DEBUG" AND PCL_${_component}_LIBRARY_DEBUG)
                 set(_library "${PCL_${_component}_LIBRARY_DEBUG}")
@@ -84,7 +86,7 @@ function(copy_gui_pcl_runtime target)
         endforeach()
     endforeach()
     get_filename_component(_compiler_bin "${CMAKE_LINKER}" DIRECTORY)
-    foreach(_component IN ITEMS IO COMMON)
+    foreach(_component IN ITEMS IO COMMON FILTERS FEATURES SEARCH KDTREE SURFACE)
         add_custom_command(TARGET ${target} POST_BUILD
             COMMAND "${CMAKE_COMMAND}"
                 "-DPCL_LIBRARY=$<IF:$<CONFIG:Debug>,${_pcl_${_component}_dll_DEBUG},${_pcl_${_component}_dll_RELEASE}>"
@@ -118,7 +120,9 @@ add_executable(reconstruction_gui
     point_cloud_viewer.cpp
     point_cloud_viewer.h
     point_cloud_data.cpp
-    point_cloud_data.h)
+    point_cloud_data.h
+    mesh_processing.cpp mesh_processing.h
+    mesh_page.cpp mesh_page.h)
 
 if(WIN32)
     # Desktop GUI has no companion console; tests remain console executables.
@@ -176,6 +180,15 @@ endif()
 
 include(CTest)
 if(BUILD_TESTING)
+    add_executable(mesh_processing_test mesh_processing_test.cpp
+        mesh_processing.cpp mesh_processing.h point_cloud_data.cpp point_cloud_data.h)
+    target_link_libraries(mesh_processing_test PRIVATE Qt6::Widgets gui_point_cloud_dependencies)
+    if(MSVC)
+        target_compile_options(mesh_processing_test PRIVATE /W4 /permissive- /utf-8)
+    endif()
+    copy_gui_pcl_runtime(mesh_processing_test)
+    add_test(NAME mesh_processing_test COMMAND mesh_processing_test)
+    set_tests_properties(mesh_processing_test PROPERTIES TIMEOUT 120 LABELS "cli")
     add_executable(point_cloud_preview_test
         point_cloud_preview_test.cpp
         point_cloud_preview.cpp point_cloud_preview.h point_cloud_preview.ui

@@ -55,6 +55,7 @@ struct Options {
     bool saveGroupImages = true;
     bool saveGroupMaps = false;
     bool saveGroupPointClouds = true;
+    bool saveCoarsePointClouds = false;
     bool saveRegistrationDiagnostics = true;
     bool statisticalFilter = true;
     bool finalStatisticalFilter = false;
@@ -201,7 +202,8 @@ void writeStatus(const fs::path& file, int exitCode) {
 void usage() {
     std::cout << "online_scan --input DIR --output DIR --port DEVICE --calibration FILE --camera YAML\n"
                  "  Capture and reconstruct concurrently, then register after 3 groups and finish fusion.\n"
-                 "  --dry-run --replay-input DIR --groups N --replay-delay-ms N\n";
+                 "  --dry-run --replay-input DIR --groups N --replay-delay-ms N\n"
+                 "  --save-coarse-pointclouds|--no-save-coarse-pointclouds\n";
 }
 
 Options parse(int argc, char** argv) {
@@ -259,6 +261,8 @@ Options parse(int argc, char** argv) {
         else if (arg == "--no-save-group-maps") o.saveGroupMaps = false;
         else if (arg == "--save-group-pointclouds") o.saveGroupPointClouds = true;
         else if (arg == "--no-save-group-pointclouds") o.saveGroupPointClouds = false;
+        else if (arg == "--save-coarse-pointclouds") o.saveCoarsePointClouds = true;
+        else if (arg == "--no-save-coarse-pointclouds") o.saveCoarsePointClouds = false;
         else if (arg == "--no-registration-diagnostics") o.saveRegistrationDiagnostics = false;
         else if (arg == "--dry-run") o.dryRun = true;
         else if (arg == "--replay-producer") o.replayProducer = true;
@@ -290,6 +294,7 @@ std::vector<std::string> consumerArguments(const Options& o, int groups,
     args.push_back(o.saveGroupImages ? "--save-group-images" : "--no-save-group-images");
     args.push_back(o.saveGroupMaps ? "--save-group-maps" : "--no-save-group-maps");
     args.push_back(o.saveGroupPointClouds ? "--save-group-pointclouds" : "--no-save-group-pointclouds");
+    args.push_back(o.saveCoarsePointClouds ? "--save-coarse-pointclouds" : "--no-save-coarse-pointclouds");
     if (!o.saveRegistrationDiagnostics) args.push_back("--no-registration-diagnostics");
     if (!o.registrationMode.empty()) { args.push_back("--registration-mode"); args.push_back(o.registrationMode); }
     if (!o.statisticalFilter) args.push_back("--no-statistical-filter");

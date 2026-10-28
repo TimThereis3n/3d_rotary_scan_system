@@ -106,7 +106,7 @@ void PointCloudViewer::paintGL() {
     program_.setAttributeBuffer("position", GL_FLOAT, offsetof(Vertex, x), 3, sizeof(Vertex));
     program_.enableAttributeArray("color");
     program_.setAttributeBuffer("color", GL_FLOAT, offsetof(Vertex, r), 4, sizeof(Vertex));
-    glDrawArrays(GL_POINTS, 0, int(vertices_.size()));
+    glDrawArrays(triangles_.isEmpty() ? GL_POINTS : GL_TRIANGLES, 0, int(vertices_.size()));
     vertexBuffer_.release();
 
     if (axesVisible_) {
@@ -129,6 +129,7 @@ void PointCloudViewer::paintGL() {
 }
 
 void PointCloudViewer::setGroups(QVector<PointCloudGroupData> groups) {
+    triangles_.clear();
     groups_ = std::move(groups);
     visibleGroups_.clear();
     if (!groups_.isEmpty()) visibleGroups_.insert(0);
@@ -137,6 +138,14 @@ void PointCloudViewer::setGroups(QVector<PointCloudGroupData> groups) {
     resetView();
     emit viewChanged();
 }
+
+void PointCloudViewer::setMesh(QVector<QVector3D> points, QVector<quint32> triangles) {
+    PointCloudGroupData group; group.name = QStringLiteral("Mesh"); group.points = std::move(points);
+    setGroups({std::move(group)});
+    triangles_ = std::move(triangles);
+    rebuildVertices(); update(); emit viewChanged();
+}
+qsizetype PointCloudViewer::triangleCount() const { return triangles_.size() / 3; }
 
 void PointCloudViewer::setVisibleGroups(const QSet<int>& indices) {
     visibleGroups_.clear();
@@ -189,6 +198,26 @@ QVector3D PointCloudViewer::maximum() const { return maximum_; }
 
 void PointCloudViewer::rebuildVertices() {
     vertices_.clear();
+    if (!triangles_.isEmpty() && !groups_.isEmpty()) {
+        const auto& points = groups_.front().points;
+        const qsizetype faces = triangles_.size() / 3;
+        const qsizetype shown = qMin(faces, qsizetype(300000));
+        vertices_.reserve(shown * 3);
+        const auto light = QVector3D(.3f, -.5f, -.8f).normalized();
+        for (qsizetype j = 0; j < shown; ++j) {
+            const auto i = (j * faces / shown) * 3;
+            const auto a = triangles_[i], b = triangles_[i+1], c = triangles_[i+2];
+            if (a >= points.size() || b >= points.size() || c >= points.size()) continue;
+            const auto normal = QVector3D::crossProduct(points[b]-points[a], points[c]-points[a]).normalized();
+            const float shade = .35f + .65f * std::abs(QVector3D::dotProduct(normal, light));
+            for (auto index : {a,b,c}) {
+                const auto& p = points[index];
+                vertices_.push_back({p.x(),p.y(),p.z(),.48f*shade,.75f*shade,.91f*shade,1});
+            }
+        }
+        verticesDirty_ = true;
+        return;
+    }
     const qsizetype total = visiblePointCount();
     vertices_.reserve(qMin(total, kDisplayBudget));
     for (int g = 0; g < groups_.size(); ++g) {

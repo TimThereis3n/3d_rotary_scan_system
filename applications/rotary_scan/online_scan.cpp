@@ -167,6 +167,7 @@ void usage() {
         "  --save-group-images|--no-save-group-images\n"
         "  --save-group-maps|--no-save-group-maps\n"
         "  --save-group-pointclouds|--no-save-group-pointclouds\n"
+        "  --save-coarse-pointclouds|--no-save-coarse-pointclouds\n"
         "  --no-registration-diagnostics\n"
         "  --cancel-file FILE        Stop the producer after the current group\n"
         "  --reconstruction-exe FILE Override reconstruction executable location\n";
@@ -195,6 +196,7 @@ int wmain(int argc,wchar_t** argv) try {
     double postprocessVoxelMM=0.2,statisticalStdMultiplier=1.5;
     std::wstring triggerSource=L"line3";
     bool saveGroupImages=true,saveGroupMaps=false,saveGroupPointClouds=true,saveRegistrationDiagnostics=true;
+    bool saveCoarsePointClouds=false;
     bool statisticalFilter=true,finalStatisticalFilter=false;
     bool dry=false,producerOnly=false;
     int groups=24,delay=1200,failAfter=0,tiltOffset=15,panSpeed=75,panMs=400;
@@ -255,6 +257,8 @@ int wmain(int argc,wchar_t** argv) try {
         else if (arg==L"--no-save-group-maps") saveGroupMaps=false;
         else if (arg==L"--save-group-pointclouds") saveGroupPointClouds=true;
         else if (arg==L"--no-save-group-pointclouds") saveGroupPointClouds=false;
+        else if (arg==L"--save-coarse-pointclouds") saveCoarsePointClouds=true;
+        else if (arg==L"--no-save-coarse-pointclouds") saveCoarsePointClouds=false;
         else if (arg==L"--no-registration-diagnostics") saveRegistrationDiagnostics=false;
         else if (arg==L"--dry-run") dry=true;
         else if (arg==L"--replay-producer") producerOnly=true;
@@ -345,6 +349,7 @@ int wmain(int argc,wchar_t** argv) try {
     consumerArgs.push_back(saveGroupImages?L"--save-group-images":L"--no-save-group-images");
     consumerArgs.push_back(saveGroupMaps?L"--save-group-maps":L"--no-save-group-maps");
     consumerArgs.push_back(saveGroupPointClouds?L"--save-group-pointclouds":L"--no-save-group-pointclouds");
+    consumerArgs.push_back(saveCoarsePointClouds?L"--save-coarse-pointclouds":L"--no-save-coarse-pointclouds");
     if (!saveRegistrationDiagnostics) consumerArgs.push_back(L"--no-registration-diagnostics");
     consumerArgs.push_back(L"--final-fusion-voxel-mm");
     consumerArgs.push_back(std::to_wstring(finalFusionVoxelMM));

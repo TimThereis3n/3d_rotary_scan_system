@@ -1644,8 +1644,11 @@
                   </item>
                   <item row="2" column="0">
                    <widget class="QCheckBox" name="saveLocalPointCloudsCheck">
+                    <property name="toolTip">
+                     <string>保存应用旋转台名义姿态与初始质心平移后的点云，位于第一有效组的参考坐标系；尚未经过 ICP 精配准。</string>
+                    </property>
                     <property name="text">
-                     <string>保存多视角后处理点云</string>
+                     <string>保存多视角粗配准点云</string>
                     </property>
                    </widget>
                   </item>

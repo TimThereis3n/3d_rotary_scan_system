@@ -139,12 +139,18 @@ PointCloudLoadResult loadPointCloudPreview(const QString& path) {
                     ++registered;
                     QString pointPath = resolveCloudPath(object.value(QStringLiteral("fusionFile")).toString(), directory);
                     if (pointPath.isEmpty()) pointPath = resolveCloudPath(object.value(QStringLiteral("localFile")).toString(), directory);
+                    bool coarse = false;
+                    if (pointPath.isEmpty()) {
+                        pointPath = resolveCloudPath(object.value(QStringLiteral("coarseFile")).toString(), directory);
+                        coarse = !pointPath.isEmpty();
+                    }
                     const auto pose = object.value(QStringLiteral("globalPose")).toObject();
-                    if (pointPath.isEmpty() || pose.isEmpty()) { ++missing; continue; }
+                    if (pointPath.isEmpty() || (!coarse && pose.isEmpty())) { ++missing; continue; }
                     try {
                         auto group = loadPlyPointCloud(pointPath);
-                        transformToGlobal(group, pose);
+                        if (!coarse) transformToGlobal(group, pose);
                         group.name = object.value(QStringLiteral("name")).toString(QStringLiteral("group_%1").arg(object.value(QStringLiteral("id")).toInt()));
+                        if (coarse) group.name += QStringLiteral("（粗配准）");
                         result.groups.push_back(std::move(group));
                     } catch (const std::exception& e) {
                         ++missing;
@@ -152,7 +158,7 @@ PointCloudLoadResult loadPointCloudPreview(const QString& path) {
                     }
                 }
                 result.grouped = !result.groups.isEmpty();
-                result.message = QStringLiteral("已载入 %1/%2 个已注册组；逐组检查使用全局位姿").arg(result.groups.size()).arg(registered);
+                result.message = QStringLiteral("已载入 %1/%2 个已注册组；粗配准组已在公共参考坐标系，其余组应用精配准位姿").arg(result.groups.size()).arg(registered);
                 if (missing) result.message += QStringLiteral("；%1 组缺少点云或位姿").arg(missing);
                 if (!warnings.isEmpty()) result.message += QStringLiteral("；") + warnings.first();
             } else result.message = QStringLiteral("scan_run.json 无效，仅显示融合结果");

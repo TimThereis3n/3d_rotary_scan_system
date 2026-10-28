@@ -9,6 +9,7 @@
 #include "hardware_protocol.h"
 
 class PointCloudPreviewDialog;
+class MeshPage;
 class LedCurrentDialog;
 
 namespace Ui {
@@ -81,6 +82,7 @@ void updateScanSchedule();
 
     Ui::MainWindow* ui_ = nullptr;
     PointCloudPreviewDialog* pointCloudPreview_ = nullptr;
+    MeshPage* meshPage_ = nullptr;
 LedCurrentDialog* ledCurrentDialog_ = nullptr;
     QWidget* parameterPage_ = nullptr;
     QSpinBox* parameterSingleExposureSpin_ = nullptr;

@@ -110,6 +110,16 @@ int main(int argc, char* argv[]) {
         check(grouped.groups[1].points[0] == QVector3D(110, 190, 400), "row-vector global pose");
         check(grouped.groups[0].points[0] == cloud.points[0], "merged cloud must not be transformed");
 
+        const QJsonObject coarseGroup{{"status","Registered"},{"name","group_001"},
+            {"coarseFile","cloud.ply"},{"coarseStage","initial_coarse_before_icp"}};
+        writeFile(temp.filePath(QStringLiteral("scan_run.json")),
+            QJsonDocument(QJsonObject{{"groups",QJsonArray{coarseGroup}}}).toJson());
+        const auto coarsePreview=loadPointCloudPreview(mergedPath);
+        check(coarsePreview.grouped && coarsePreview.groups[1].points[0]==cloud.points[0] &&
+            coarsePreview.groups[1].name.contains(QStringLiteral("粗配准")),"coarse cloud is already in anchor frame; never apply final pose twice");
+        writeFile(temp.filePath(QStringLiteral("scan_run.json")),
+            QJsonDocument(QJsonObject{{"groups",QJsonArray{group}}}).toJson());
+
         if (render) {
             PointCloudPreviewDialog dialog;
             dialog.setAttribute(Qt::WA_DontShowOnScreen);
@@ -158,6 +168,17 @@ int main(int argc, char* argv[]) {
             check(viewer->pointCount() == 0 && info->text().contains(QStringLiteral("不存在")), "latest request wins");
             dialog.openPointCloud(binary);
             waitFor([&] { return open->isEnabled() && viewer->pointCount() == 2; });
+            viewer->setMesh({QVector3D(-1,-1,5),QVector3D(1,-1,5),QVector3D(0,1,5)},{0,1,2});
+            check(viewer->triangleCount()==1,"viewer accepts triangle mesh");
+            const auto meshFrame=viewer->grabFramebuffer();
+            int meshPixels=0;
+            for(int y=0;y<meshFrame.height();++y) for(int x=0;x<meshFrame.width();++x) {
+                const auto c=meshFrame.pixelColor(x,y);
+                if(c.blue()>c.red()+20 && c.green()>c.red()+15) ++meshPixels;
+            }
+            check(meshPixels>1000,"mesh renders a filled triangle, not only vertices");
+            viewer->setGroups({});
+            check(viewer->triangleCount()==0,"loading points clears previous mesh topology");
             dialog.close();
             std::cout << "OpenGL framebuffer pixels: " << coloredPixels << '\n';
         }

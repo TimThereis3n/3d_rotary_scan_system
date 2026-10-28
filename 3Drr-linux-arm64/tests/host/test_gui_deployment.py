@@ -10,7 +10,7 @@ import unittest
 
 ARM64_ROOT = Path(__file__).resolve().parents[2]
 GUI_BINARIES = (
-    "reconstruction_gui", "point_cloud_preview_test", "task_paths_test",
+    "reconstruction_gui", "point_cloud_preview_test", "mesh_processing_test", "task_paths_test",
     "camera_parameters_test", "hardware_protocol_test", "hardware_controls_test",
     "dlp_read_timing_test",
 )

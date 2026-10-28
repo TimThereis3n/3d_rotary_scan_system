@@ -1421,6 +1421,7 @@ struct ProgramOptions {
     fs::path cancellationFile; // Cooperative stop marker for GUI/online sessions.
     bool saveGroupMaps = kSaveDepthMaps;
     bool saveGroupPointClouds = kSavePostprocessedPointClouds;
+    bool saveCoarsePointClouds = false;
     bool saveGroupImages = kSaveOriginalImages;
     bool saveRegistrationDiagnostics = true;
     bool saveValidationData = false;
@@ -1573,6 +1574,7 @@ void printUsage() {
                  "Registration: --registration-mode hybrid|legacy-axis|axis-plane|free [--rotation-axis X,Y,Z]\n"
                  "Per-group exports: [--save-group-images|--no-save-group-images] [--save-group-maps|--no-save-group-maps]\n"
                  "                 [--save-group-pointclouds|--no-save-group-pointclouds] [--no-registration-diagnostics]\n"
+                 "                 [--save-coarse-pointclouds|--no-save-coarse-pointclouds] (full scan: initial pose, before ICP)\n"
                  "Speed: --reference-policy nearest-accepted|exhaustive [--candidate-threads 1..8]\n"
                  "ICP density: --icp-voxel-mm MM (default 1.0; try 0.5 for finer alignment)\n"
                  "Registration quality: --min-overlap FRACTION (default 0.65; symmetric bidirectional overlap)\n"
@@ -1819,6 +1821,10 @@ ProgramOptions parseArguments(int argc, char** argv) {
             options.saveGroupPointClouds = true;
         } else if (arg == "--no-save-group-pointclouds") {
             options.saveGroupPointClouds = false;
+        } else if (arg == "--save-coarse-pointclouds") {
+            options.saveCoarsePointClouds = true;
+        } else if (arg == "--no-save-coarse-pointclouds") {
+            options.saveCoarsePointClouds = false;
         } else if (arg == "--no-registration-diagnostics") {
             options.saveRegistrationDiagnostics = false;
         } else {
@@ -1842,6 +1848,8 @@ ProgramOptions parseArguments(int argc, char** argv) {
         throw std::runtime_error("--pipeline cannot be combined with another execution mode.");
     if (options.pipelineFullScan && (options.singleFrame || options.oneGroup || !options.localCloudDirectory.empty()))
         throw std::runtime_error("--pipeline-full-scan requires all groups and rotary reconstruction settings.");
+    if (options.saveCoarsePointClouds && !options.fullScan && !options.pipelineFullScan)
+        throw std::runtime_error("--save-coarse-pointclouds requires --full-scan or --pipeline-full-scan.");
     return options;
 }
 
@@ -2032,6 +2040,34 @@ void jsonPose(cv::FileStorage& json, const char* key, const recon::RowTransform&
     jsonMatrix(json, "trow", pose.t);
     jsonMatrix(json, "columnHomogeneous", recon::columnHomogeneousMatrix(pose));
     json << "}";
+}
+
+recon::RegistrationOptions coarseExportOptions(const ProgramOptions& options) {
+    recon::RegistrationOptions result;
+    result.nominalStepDeg = options.nominalStepDeg;
+    if (options.rotationAxis) result.axis = *options.rotationAxis;
+    return result;
+}
+
+fs::path coarseCloudFile(const ProgramOptions& options, const recon::ScanGroup& group) {
+    return options.outputDirectory / "group_pointclouds" / (group.name+"_coarse_aligned.ply");
+}
+
+void saveCoarseCloud(const recon::ScanGroup& group, const recon::ScanGroup& anchor,
+                     const ProgramOptions& options) {
+    if (!options.saveCoarsePointClouds || !group.localPoints.rows()) return;
+    const auto pose = recon::initialCoarsePose(group,anchor,coarseExportOptions(options));
+    const auto file = coarseCloudFile(options,group);
+    writeBinaryPly(file,floatPoints(recon::transformPoints(group.localPoints,pose)));
+    cv::FileStorage json("",cv::FileStorage::WRITE|cv::FileStorage::MEMORY|cv::FileStorage::FORMAT_JSON);
+    json << "stage" << "initial_coarse_before_icp" << "coordinateUnits" << "mm"
+         << "frame" << "Anchor local camera frame" << "anchorGroup" << anchor.name
+         << "group" << group.name << "pointCount" << static_cast<double>(group.localPoints.rows())
+         << "translationRule" << "anchor ICP centroid minus source ICP centroid times initial rotation";
+    jsonPose(json,"localToCoarsePose",pose);
+    auto metadata=file; metadata.replace_extension(".json");
+    std::ofstream stream(metadata); stream << json.releaseAndGetString();
+    if(!stream) throw std::runtime_error("Cannot write coarse point-cloud coordinate metadata");
 }
 
 void saveScanReports(const recon::ScanResult& scan, const ProgramOptions& options,
@@ -2232,6 +2268,9 @@ void saveScanReports(const recon::ScanResult& scan, const ProgramOptions& option
             << "status" << recon::statusName(g.status) << "referenceId" << g.referenceId
             << "localPoints" << static_cast<double>(g.localPoints.rows()) << "icpPoints" << static_cast<double>(g.icpPoints.rows())
             << "recovered" << static_cast<int>(g.recovered) << "failureReason" << g.failureReason;
+        const auto coarseFile=coarseCloudFile(options,g);
+        if(options.saveCoarsePointClouds && fs::is_regular_file(coarseFile))
+            json << "coarseFile" << fs::absolute(coarseFile).string() << "coarseStage" << "initial_coarse_before_icp";
         const auto fusion = output.fusionGroups.find(g.id);
         if (fusion != output.fusionGroups.end()) {
             json << "fusionPoints" << static_cast<double>(fusion->second.second)
@@ -2816,6 +2855,10 @@ int runFullScan(const ProgramOptions& options) {
         saveScanReports(loading, options, output, options.outputDirectory);
     }
     calibration.reset();
+    if (options.saveCoarsePointClouds) {
+        const auto anchor=std::find_if(groups.begin(),groups.end(),[](const recon::ScanGroup& g){return g.localPoints.rows()>0;});
+        if(anchor!=groups.end()) for(const auto& group:groups) saveCoarseCloud(group,*anchor,options);
+    }
     // Scheduled scans derive the pan step from the number of positions in the
     // capture plan (45 degrees for the current eight-position sweep). Keep
     // the legacy 18-degree value only for old inputs without pose metadata.
@@ -3531,6 +3574,13 @@ int runPipeline(const ProgramOptions& options) {
                     }
                     const auto pose = schedule.find(id);
                     if (pose != schedule.end()) applyCapturePoseMetadata(group, pose->second, registrationOptions.nominalStepDeg);
+                    if (options.saveCoarsePointClouds && group.localPoints.rows()) {
+                        const auto anchor=std::find_if(scan.groups.begin(),scan.groups.end(),
+                            [](const recon::ScanGroup& g){return g.localPoints.rows()>0;});
+                        saveCoarseCloud(group,anchor==scan.groups.end()?group:*anchor,options);
+                        std::lock_guard<std::mutex> lock(recordsMutex);
+                        records[id-1].cloudFile=fs::absolute(coarseCloudFile(options,group)).string();
+                    }
                     const std::size_t firstEvent = scan.events.size();
                     const std::size_t firstAttempt = scan.attempts.size();
                     {

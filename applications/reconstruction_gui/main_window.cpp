@@ -1,6 +1,7 @@
 #include "main_window.h"
 #include "ui_main_window.h"
 #include "point_cloud_preview.h"
+#include "mesh_page.h"
 #include "led_current_dialog.h"
 #include "task_paths.h"
 
@@ -136,6 +137,9 @@ ui_->setupUi(this);
     pointCloudPreview_ = new PointCloudPreviewDialog(ui_->mainPages, true);
     pointCloudPreview_->setObjectName(QStringLiteral("pointCloudPreviewPage"));
     ui_->mainPages->addTab(pointCloudPreview_, QStringLiteral("点云预览"));
+    meshPage_ = new MeshPage(ui_->mainPages);
+    // Escape Qt's mnemonic marker so the tab displays one literal ampersand.
+    ui_->mainPages->addTab(meshPage_, QStringLiteral("网格化&&填充"));
     ledCurrentDialog_ = new LedCurrentDialog(this);
     ui_->hardwarePageLayout->setColumnStretch(0, 39);
     ui_->hardwarePageLayout->setColumnStretch(1, 23);
@@ -875,7 +879,8 @@ const QString tiltOffset = QString::number(parameterArmTiltOffsetSpin_->value())
     const auto appendMultiviewExportOptions = [&](QStringList& result) {
         result << (ui_->saveOriginalImagesCheck->isChecked() ? QStringLiteral("--save-group-images") : QStringLiteral("--no-save-group-images"))
                << (ui_->saveDepthMapsCheck->isChecked() ? QStringLiteral("--save-group-maps") : QStringLiteral("--no-save-group-maps"))
-               << (ui_->saveLocalPointCloudsCheck->isChecked() ? QStringLiteral("--save-group-pointclouds") : QStringLiteral("--no-save-group-pointclouds"));
+               << QStringLiteral("--no-save-group-pointclouds")
+               << (ui_->saveLocalPointCloudsCheck->isChecked() ? QStringLiteral("--save-coarse-pointclouds") : QStringLiteral("--no-save-coarse-pointclouds"));
         if (!ui_->saveRegistrationDiagnosticsCheck->isChecked())
             result << QStringLiteral("--no-registration-diagnostics");
     };
@@ -1498,7 +1503,7 @@ void MainWindow::publishTaskOutputs(bool complete) {
         for (int group = 1; group <= taskExpectedGroupCount_; ++group) {
             const QString name = QStringLiteral("group_%1").arg(group, 3, 10, QLatin1Char('0'));
             const QString cloud = QDir(taskOutputDirectory_).filePath(
-                QStringLiteral("group_pointclouds/%1_postprocessed_local.ply").arg(name));
+                QStringLiteral("group_pointclouds/%1_coarse_aligned.ply").arg(name));
             if (QFileInfo(cloud).isFile()) {
                 setGroupPointCloudPath(group, cloud);
                 updateGroupStatus(group, 2, QStringLiteral("已重建"));
@@ -1506,7 +1511,10 @@ void MainWindow::publishTaskOutputs(bool complete) {
         }
         if (complete) {
             const QString merged = QDir(taskOutputDirectory_).filePath(QStringLiteral("rotary_icp_merged.ply"));
-            if (QFileInfo(merged).isFile()) showPointCloudPreview(merged);
+            if (QFileInfo(merged).isFile()) {
+                meshPage_->setFusedPointCloud(merged);
+                showPointCloudPreview(merged);
+            }
         } else {
             const QString partial = QDir(taskOutputDirectory_).filePath(QStringLiteral("rotary_icp_partial.ply"));
             if (QFileInfo(partial).isFile()) appendLog(QStringLiteral("检测到部分融合点云，仅供诊断：") + partial);

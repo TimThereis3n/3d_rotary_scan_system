@@ -127,6 +127,11 @@ struct ScanResult {
 using ScanSolver = std::function<RegistrationResult(const ScanGroup&, const ScanGroup&, const RegistrationOptions&)>;
 using ScanObserver = std::function<void(const ScanResult&)>;
 
+// Export-only initial pose into anchor-local camera coordinates. Never updates
+// ScanGroup::localPoints/global or applies an ICP result.
+RowTransform initialCoarsePose(const ScanGroup& source, const ScanGroup& anchor,
+                              const RegistrationOptions& options);
+
 // Only immutable Registered poses can be references. Pending groups have no
 // dependent registered poses, so recovery never invalidates an existing pose.
 ScanResult registerScan(std::vector<ScanGroup> groups, const ScanOptions& options,

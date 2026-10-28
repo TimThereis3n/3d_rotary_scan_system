@@ -1,5 +1,6 @@
 #include "led_current_dialog.h"
 #include "main_window.h"
+#include "mesh_page.h"
 #include "point_cloud_preview.h"
 #include "point_cloud_viewer.h"
 #include "task_paths.h"
@@ -27,6 +28,7 @@
 #include <QThread>
 #include <iostream>
 #include <stdexcept>
+#include <cmath>
 namespace {
 void check(bool value, const char *reason) {
     if (!value)
@@ -143,8 +145,8 @@ int main(int argc, char *argv[]) {
         auto *servoWriteStatus = window.findChild<QLabel *>("servoWriteStatus");
         auto *reconstructionWriteStatus = window.findChild<QLabel *>("reconstructionWriteStatus");
         auto *icpWriteStatus = window.findChild<QLabel *>("icpWriteStatus");
-        check(pages && pages->count() == 4 && pages->tabText(2) == QStringLiteral("参数配置") &&
-                  pages->tabText(3) == QStringLiteral("点云预览"),
+        check(pages && pages->count() == 5 && pages->tabText(2) == QStringLiteral("参数配置") &&
+                  pages->tabText(3) == QStringLiteral("点云预览") && pages->tabText(4) == QStringLiteral("网格化&&填充"),
               "parameter and point cloud pages follow the existing hardware and reconstruction pages");
         auto *previewPage = window.findChild<PointCloudPreviewDialog *>("pointCloudPreviewPage");
         auto *viewer = previewPage ? previewPage->findChild<PointCloudViewer *>("pointCloudViewer") : nullptr;
@@ -245,7 +247,7 @@ int main(int argc, char *argv[]) {
                   saveSingleMaps->text() == QStringLiteral("保留单视角相位、深度和有效掩膜") &&
                   saveMultiImages->text() == QStringLiteral("保存多视角原始图像") &&
                   saveMultiMaps->text() == QStringLiteral("保存多视角相位、深度和有效掩膜") &&
-                  saveMultiClouds->text() == QStringLiteral("保存多视角后处理点云") &&
+                  saveMultiClouds->text() == QStringLiteral("保存多视角粗配准点云") &&
                   saveMultiDiagnostics->text() == QStringLiteral("保存多视角配准诊断与变换"),
               "data export options use distinct single-view and multi-view labels");
         check(
@@ -480,6 +482,52 @@ int main(int argc, char *argv[]) {
             app.processEvents();
             check(ledDialog->grab().save(QString::fromLocal8Bit(argv[2])), "LED current dialog screenshot");
         }
+        auto* meshPage=window.findChild<MeshPage*>(QStringLiteral("meshPage"));
+        auto* meshInput=window.findChild<QLineEdit*>(QStringLiteral("meshInputEdit"));
+        auto* meshStart=window.findChild<QPushButton*>(QStringLiteral("meshStartButton"));
+        auto* meshExport=window.findChild<QPushButton*>(QStringLiteral("meshExportButton"));
+        check(meshPage && meshInput && meshStart && meshExport,"mesh page controls exist");
+        meshPage->startMeshing();
+        check(!meshPage->isProcessing() && !meshExport->isEnabled(),"empty mesh input does not start processing");
+        QTemporaryDir meshFixture;
+        const auto meshInputPath=meshFixture.filePath(QStringLiteral("surface.ply"));
+        {
+            QFile file(meshInputPath); check(file.open(QIODevice::WriteOnly),"mesh UI fixture");
+            QByteArray text="ply\nformat ascii 1.0\nelement vertex 625\nproperty float x\nproperty float y\nproperty float z\nend_header\n";
+            for(int y=0;y<25;++y) for(int x=0;x<25;++x) {
+                const double theta=x*6.283185307179586/25,phi=(y+.5)*3.141592653589793/25;
+                text+=QByteArray::number(3*std::sin(phi)*std::cos(theta))+' '+
+                    QByteArray::number(3*std::sin(phi)*std::sin(theta))+' '+QByteArray::number(400+3*std::cos(phi))+'\n';
+            }
+            check(file.write(text)==text.size(),"write mesh fixture");
+        }
+        meshPage->setFusedPointCloud(meshInputPath);
+        check(meshInput->text()==meshInputPath,"latest fused result supplies initial mesh input");
+        meshStart->click();
+        check(!meshStart->isEnabled() && !meshExport->isEnabled(),"mesh UI disables conflicting actions during worker");
+        QElapsedTimer meshTimer; meshTimer.start();
+        while(meshTimer.elapsed()<15000 && meshPage->result().triangles.isEmpty() && meshPage->result().error.isEmpty()) {
+            app.processEvents(); QThread::msleep(5);
+        }
+        app.processEvents();
+        check(!meshPage->result().triangles.isEmpty() && meshStart->isEnabled() && meshExport->isEnabled(),"background mesh result updates preview and export controls");
+        if(argc>=4 && QString::fromLocal8Bit(argv[1])==QStringLiteral("--mesh-screenshot")) {
+            meshInput->setText(QString::fromLocal8Bit(argv[3]));
+            pages->setCurrentWidget(meshPage); window.resize(1360,900); window.show();
+            meshPage->startMeshing(); meshTimer.restart();
+            while(meshTimer.elapsed()<90000 && meshPage->result().triangles.isEmpty() && meshPage->result().error.isEmpty()) {
+                app.processEvents(); QThread::msleep(10);
+            }
+            check(!meshPage->result().triangles.isEmpty(),"real fused mesh UI result");
+            auto* meshViewer=meshPage->findChild<PointCloudViewer*>(QStringLiteral("meshViewer"));
+            meshTimer.restart();
+            while(meshTimer.elapsed()<5000 && !meshViewer->renderingReady()) { app.processEvents(); QThread::msleep(10); }
+            check(meshViewer->renderingReady(),"mesh page native OpenGL rendering");
+            meshViewer->grabFramebuffer(); app.processEvents();
+            check(window.grab().save(QString::fromLocal8Bit(argv[2])),"mesh page screenshot");
+        }
+        meshInput->setText(meshFixture.filePath(QStringLiteral("other.ply")));
+        check(meshPage->result().triangles.isEmpty() && !meshExport->isEnabled(),"changing mesh input invalidates old result");
         backend->shutdown();
         return 0;
     } catch (const std::exception &error) {

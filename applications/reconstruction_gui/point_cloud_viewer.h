@@ -28,6 +28,8 @@ public:
     ~PointCloudViewer() override;
 
     void setGroups(QVector<PointCloudGroupData> groups);
+    void setMesh(QVector<QVector3D> vertices, QVector<quint32> triangles);
+    qsizetype triangleCount() const;
     void setVisibleGroups(const QSet<int>& indices);
     void setColorMode(int mode);
     int colorMode() const;
@@ -63,6 +65,7 @@ private:
     void updateBounds();
 
     QVector<PointCloudGroupData> groups_;
+    QVector<quint32> triangles_;
     QVector<Vertex> vertices_;
     QVector<Range> ranges_;
     QSet<int> visibleGroups_;
