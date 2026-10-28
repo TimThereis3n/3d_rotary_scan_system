@@ -772,7 +772,9 @@ void MainWindow::applyIcpParameters() {
 }
 
 void MainWindow::appendReconstructionOptions(QStringList& result, bool singleFrame) const {
-    Q_UNUSED(singleFrame);
+    if (singleFrame)
+        result << (ui_->saveSingleDepthMapsCheck->isChecked() ?
+            QStringLiteral("--save-group-maps") : QStringLiteral("--no-save-group-maps"));
     result << QStringLiteral("--single-depth-min-mm")
            << QString::number(parameterSingleDepthMinSpin_->value(), 'f', 1)
            << QStringLiteral("--single-depth-max-mm")

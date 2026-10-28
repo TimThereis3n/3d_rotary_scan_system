@@ -228,6 +228,7 @@ int main(int argc, char *argv[]) {
         auto *trigger = window.findChild<QPushButton *>("softwareTriggerButton");
         auto *ledEntry = window.findChild<QPushButton *>("ledCurrentDialogButton");
         auto *retainCaptureImages = window.findChild<QCheckBox *>("retainCaptureImagesCheck");
+        auto *saveSingleMaps = window.findChild<QCheckBox *>("saveSingleDepthMapsCheck");
         auto *exportGroup = window.findChild<QGroupBox *>("artifactSettingsGroup");
         auto *exportLayout = exportGroup ? qobject_cast<QGridLayout *>(exportGroup->layout()) : nullptr;
         auto *saveMultiImages = window.findChild<QCheckBox *>("saveOriginalImagesCheck");
@@ -235,11 +236,13 @@ int main(int argc, char *argv[]) {
         auto *saveMultiClouds = window.findChild<QCheckBox *>("saveLocalPointCloudsCheck");
         auto *saveMultiDiagnostics = window.findChild<QCheckBox *>("saveRegistrationDiagnosticsCheck");
         auto *backend = window.findChild<HardwareBackend *>();
-        check(source && mode && trigger && ledEntry && retainCaptureImages && exportLayout && saveMultiImages &&
+        check(source && mode && trigger && ledEntry && retainCaptureImages && saveSingleMaps && exportLayout && saveMultiImages &&
                   saveMultiMaps && saveMultiClouds && saveMultiDiagnostics && backend,
               "hardware controls and data export configuration exist");
         check(retainCaptureImages->isChecked(), "one-click capture retains source images by default");
+        check(!saveSingleMaps->isChecked(), "single-view map export is opt-in");
         check(retainCaptureImages->text() == QStringLiteral("保留单视角采集原图") &&
+                  saveSingleMaps->text() == QStringLiteral("保留单视角相位、深度和有效掩膜") &&
                   saveMultiImages->text() == QStringLiteral("保存多视角原始图像") &&
                   saveMultiMaps->text() == QStringLiteral("保存多视角相位、深度和有效掩膜") &&
                   saveMultiClouds->text() == QStringLiteral("保存多视角后处理点云") &&
@@ -247,12 +250,25 @@ int main(int argc, char *argv[]) {
               "data export options use distinct single-view and multi-view labels");
         check(
             exportLayout->itemAtPosition(0, 0) && exportLayout->itemAtPosition(0, 0)->widget() == retainCaptureImages &&
+                exportLayout->itemAtPosition(0, 1) && exportLayout->itemAtPosition(0, 1)->widget() == saveSingleMaps &&
                 exportLayout->itemAtPosition(1, 0) && exportLayout->itemAtPosition(1, 0)->widget() == saveMultiImages &&
                 exportLayout->itemAtPosition(1, 1) && exportLayout->itemAtPosition(1, 1)->widget() == saveMultiMaps &&
                 exportLayout->itemAtPosition(2, 0) && exportLayout->itemAtPosition(2, 0)->widget() == saveMultiClouds &&
                 exportLayout->itemAtPosition(2, 1) &&
                 exportLayout->itemAtPosition(2, 1)->widget() == saveMultiDiagnostics,
             "data export configuration uses the requested 3x2 layout");
+        const bool multiMapsBefore = saveMultiMaps->isChecked();
+        saveSingleMaps->setChecked(true);
+        writeReconstruction->click();
+        savedSettings.sync();
+        check(savedSettings.value(QStringLiteral("controls/saveSingleDepthMapsCheck")).toBool() &&
+                  saveMultiMaps->isChecked() == multiMapsBefore && retainCaptureImages->isChecked(),
+              "single-view maps persist without changing multi-view or capture-image retention");
+        saveSingleMaps->setChecked(false);
+        writeReconstruction->click();
+        savedSettings.sync();
+        check(!savedSettings.value(QStringLiteral("controls/saveSingleDepthMapsCheck")).toBool(),
+              "disabling single-view map export also persists");
         check(window.findChild<QLabel *>("saveImagesNote") == nullptr, "disk usage note has been removed");
         check(!trigger->isEnabled(), "trigger unavailable without a camera");
         check(!ledEntry->isEnabled(), "LED current dialog unavailable without projector connection");

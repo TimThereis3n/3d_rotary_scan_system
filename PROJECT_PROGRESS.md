@@ -4,6 +4,45 @@
 
 项目：结构光三维重建与旋转扫描系统
 
+## 2026-10-28 单视角相位、深度与有效掩膜导出开关
+
+在 GUI“数据导出配置”第一行右侧新增“保留单视角相位、深度和有效掩膜”，默认关闭，
+与采集原图保留和多视角地图导出独立。现有三行两列布局不变，新控件使用通用 QSettings
+保存/加载。对“已有图像重建”和“单视角采集与重建”的重建阶段传入已有
+`--save-group-maps` / `--no-save-group-maps`；只采集图像的任务不会生成深度地图。
+
+勾选后保存到用户所选结果目录 `group_maps/<组名>/`：
+`absolute_phase_raw16.png`（相位 rad×100）、`depth_raw16.png`（相机 Z 深度 mm×100）
+及 `valid_mask.png`（0/255 深度有效掩膜）。沿用后端已有 PNG 导出实现，关闭时不生成
+本次地图、不清理旧结果；不改动相位解码、单视角模式的滤波设置、ICP 或融合算法。
+
+修改范围为 `applications/reconstruction_gui/main_window.{ui,cpp}`、
+`hardware_controls_test.cpp`、GUI `README.md` 和本进度文件。控件回归检查新选项的文字、
+位置、默认关闭、开启/关闭持久化，以及不联动原图与多视角选项。
+
+实际验证与同步：
+
+- Windows：既有 VS2022/MSVC Release 构建通过，GUI CTest 7/7 通过，实际窗口截图
+  确认新选项显示完整。以本地 david24 第 003 组离线运行单视角保存开/关对照，
+  均为 101,297 点，PLY SHA-256 均为
+  `3c7ff24d99627ec4c7a6a0a8d95e2bce07de05e5c16a26d03b62029c33e38dae`。
+- ARM64：既有 WSL 交叉配置构建 GUI 和测试通过；Jetson 六项测试与实际 X11 布局检查通过。
+- Jetson：用板端现有 `static_objects/david` 原图和当前 CUDA 后端离线运行单视角保存
+  开/关对照，均为 133,298 点，PLY SHA-256 均为
+  `3d06d851f7dcf82aaa2c457ae25c4d76dc55921cf27213ce2431a753d9c5949e`。
+  两端使用各自已有输入，不把点数差异当作平台误差。已独立读取两端导出的 PNG，
+  验证 4096×3000 尺寸、相位非零像素数、深度与有效掩膜一致，以及关闭时不创建地图目录。
+- 仅更新板端 GUI 和测试程序，备份位于
+  `~/3drr-arm64-validation/gui/backups/single-view-maps-20261028-193537/`。
+  GUI 新 SHA-256 为 `9e4521af6617d54c2cacf0401ce61ed9da1c95fdb4bfb4702d00e77290f0fb13`；
+  CUDA 后端仍为 `4009a85cba3fc55e491532e3da56c9970c729be645c041adf43d0575e0df4086`。
+  保留刚恢复的 Pylon 私有运行库和相机 USB 规则。重启原 `run-gui.sh` 即加载新界面。
+
+本轮未运行新的真实相机采集、投影或平台运动；一键采集重建复用同一个单视角参数构造
+路径，实机采集链路未重新验收。日志、截图和导出对照位于本地忽略目录
+`applications/reconstruction_gui/build/single-view-maps/`，板端证据在 GUI 下
+`single-view-maps-20261028-193537/`；原图、点云、地图和二进制均不进入 Git。
+
 ## 2026-10-28 Jetson 卸载 Pylon 后的 GUI 运行库恢复
 
 用户反馈删除 pylonviewer 后 GUI 无法启动，通过 WSL SSH 加 HostName 覆盖连接

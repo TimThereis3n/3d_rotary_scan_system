@@ -1605,7 +1605,7 @@
                   <property name="bottomMargin">
                    <number>6</number>
                   </property>
-                  <item row="0" column="0" colspan="2">
+                  <item row="0" column="0">
                    <widget class="QCheckBox" name="retainCaptureImagesCheck">
                     <property name="text">
                      <string>保留单视角采集原图</string>
@@ -1615,6 +1615,16 @@
                     </property>
                     <property name="toolTip">
                      <string>单视角一键采集任务自动创建图像目录；取消勾选后，任务结束时删除本次采集原图。</string>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="0" column="1">
+                   <widget class="QCheckBox" name="saveSingleDepthMapsCheck">
+                    <property name="text">
+                     <string>保留单视角相位、深度和有效掩膜</string>
+                    </property>
+                    <property name="toolTip">
+                     <string>对单组图像重建和单视角采集与重建生效，保存到结果目录的 group_maps/组名/；与是否保留采集原图独立。</string>
                     </property>
                    </widget>
                   </item>
