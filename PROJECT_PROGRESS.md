@@ -1,8 +1,55 @@
 # 项目进度与交接记录
 
-更新日期：2026-10-27
+更新日期：2026-10-28
 
 项目：结构光三维重建与旋转扫描系统
+
+## 2026-10-28 Jetson 卸载 Pylon 后的 GUI 运行库恢复
+
+用户反馈删除 pylonviewer 后 GUI 无法启动，通过 WSL SSH 加 HostName 覆盖连接
+`192.168.1.106` 排查。板端 apt 历史确认执行了 `apt purge pylon`，卸载的是完整
+`pylon 26.06.2-deb0`，随后 `apt autoremove -y` 又移除了 OpenCV 4.5.4 组件；
+OpenCV 在本轮之前已由用户重新安装。`/opt/pylon` 已不存在，GUI 私有 Qt/Cypress
+库仍完整；在实际启动器的库路径下，缺少的是 Pylon/GenICam 运行库。
+
+采用不需要 sudo 的应用私有运行库恢复，没有重新安装 viewer、修改系统包或更换版本：
+
+- 从现有交叉 sysroot 恢复同版本 Pylon base/utility 12.2.0 及 GenICam 核心库到
+  `~/3drr-arm64-validation/gui/lib/`，保留原符号链接；拒绝覆盖内容不同的已有文件。
+- 静态 `ldd` 通过后，实际初始化仍暴露缺失的动态日志模块，不能仅凭 ldd 宣称修好。
+  从板端保留的 `~/Downloads/pylon-26.06.2_linux-aarch64_debs.tar.gz` 提取原版包，
+  仅恢复 `liblog4cpp_gcc_v3_5_Basler_pylon_v1.so`、`libpylon_TL_usb.so`、
+  `libuxapi.so.15.1.0` 及其符号链接、`pylon-libusb-1.0.27.so` 到 GUI 私有 lib。
+  没有复制 vendor Qt、viewer 程序、AI 组件或完整 SDK 到项目仓库。
+- 原 `run-gui.sh` 已优先搜索该 lib，未修改启动脚本、GUI 二进制、任务后端或标定。
+  从 GUI 启动的子任务继续继承该运行库搜索路径。
+
+实际验证：GUI 与四个后端的动态依赖均无缺失；六项现有 GUI 测试全部通过；实际
+X11 会话下的点云 OpenGL 测试通过，检测到 300 个彩色 framebuffer 像素。
+临时 ARM64 只读探针通过 Pylon 初始化和 `BaslerUsb` 传输模块枚举。
+实际 `run-gui.sh` 启动后窗口 `IsViewable`，已截取本软件窗口并保留 GUI 运行给用户使用。
+首次启动验证时 USB 列表没有 Basler 相机或投影仪，枚举设备数为 0。
+
+用户随后接入相机，`lsusb` 已识别 `2676:ba02`，但原 Basler 规则随包被删除，
+`/dev/bus/usb/002/007` 为 root:root、0664，无当前用户 ACL，Pylon 仍枚举 0 台。
+准备并上传 `~/3drr-arm64-validation/gui/install-camera-usb-rule.sh`，只匹配 Basler
+USB 厂商 `2676`、设置 group=plugdev / mode=0660 / uaccess；不覆盖内容不同的同名规则。
+SSH 非交互 sudo 需要密码，用户已在板端执行脚本并反馈成功。随后 SSH 实查确认
+`/etc/udev/rules.d/70-3drr-basler-usb.rules` 生效，设备为 root:plugdev，并有
+`user:timthereis:rw-` ACL。Pylon 成功枚举 1 台 `BaslerUsb` 相机，序列号 `40129339`。
+GUI 点击“刷新”即可重新列出设备；本轮未通过 GUI 打开相机或启动采集、投影和运动。
+
+恢复前后 GUI SHA-256 均为
+`1fc380d90e8b01f6d92d35b5acd11dd5babf5fcbe8859ee70f0de71e41fc1384`；
+CUDA 重建后端 SHA-256 均为
+`4009a85cba3fc55e491532e3da56c9970c729be645c041adf43d0575e0df4086`。
+未重新构建应用，只交叉编译了本地临时诊断探针。
+
+板端证据保留在 `~/3drr-arm64-validation/gui/pylon-runtime-20261028-174832/`，
+包含安装包清单、依赖/自测日志、恢复来源、探针、GUI 启动记录和窗口截图。
+本地临时脚本与截图在忽略目录 `applications/reconstruction_gui/build/jetson-runtime-repair/`。
+本轮 Git 仅更新本进度文件，运行库、安装包、编译产物和截图不提交；之前保留的
+实验数据/未跟踪脚本均保持原样。最终提交与推送结果以本轮 Git 输出为准。
 
 ## 2026-10-27 新 david24 第 003 组眼区复查与 main 同步
 
