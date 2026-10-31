@@ -18,6 +18,9 @@
 #include <QIcon>
 #include <QLabel>
 #include <QKeyEvent>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QRect>
@@ -43,9 +46,132 @@ template <typename Predicate> bool waitFor(Predicate ready) {
     }
     return ready();
 }
+#ifdef _WIN32
+// Runs only in an explicitly intercepted test child, never in a scan executable.
+int simulateStorageBackend() {
+    const QStringList arguments = QCoreApplication::arguments();
+    const auto value = [&](const QString& option) {
+        const int index = arguments.indexOf(option);
+        check(index >= 0 && index + 1 < arguments.size(), "mock backend option");
+        return arguments[index + 1];
+    };
+    const bool reconstruct = arguments.contains(QStringLiteral("--single-frame"));
+    const QString output = value(QStringLiteral("--output"));
+    const QString stage = reconstruct ? QStringLiteral("reconstruct") : QStringLiteral("capture");
+    const QString input = reconstruct ? value(QStringLiteral("--input")) : output;
+    const QString group = reconstruct ? value(QStringLiteral("--group")) : QStringLiteral("group_1");
+    const QString directory = QDir(reconstruct ? input : output).filePath(group);
+    if (!reconstruct) {
+        check(QDir().mkpath(directory), "mock capture directory");
+        for (const auto& name : gui_task_paths::requiredCaptureImageNames()) {
+            QFile image(QDir(directory).filePath(name));
+            check(image.open(QIODevice::WriteOnly) && image.write("capture fixture") > 0,
+                  "mock capture image");
+        }
+    } else {
+        check(gui_task_paths::containsCompleteCapture(directory), "mock reconstruction reads captured images");
+        if (arguments.contains(QStringLiteral("--save-group-images"))) {
+            const QString saved = QDir(output).filePath(QStringLiteral("group_images/") + group);
+            check(QDir().mkpath(saved), "mock saved images directory");
+            for (const auto& name : gui_task_paths::requiredCaptureImageNames())
+                check(QFile::copy(QDir(directory).filePath(name), QDir(saved).filePath(name)),
+                      "mock copy cannot overwrite or copy onto itself");
+        }
+    }
+    QFile record(QDir(qEnvironmentVariable("RECON_GUI_STORAGE_TEST")).filePath(stage + QStringLiteral(".json")));
+    check(record.open(QIODevice::WriteOnly), "mock process record");
+    const QJsonObject details{{QStringLiteral("input"), input}, {QStringLiteral("output"), output},
+                             {QStringLiteral("arguments"), QJsonArray::fromStringList(arguments)}};
+    check(record.write(QJsonDocument(details).toJson()) > 0, "mock process record data");
+    return qEnvironmentVariable("RECON_GUI_STORAGE_TEST_FAIL") == stage ? 1 : 0;
+}
+
+void checkSingleViewStorage() {
+    QTemporaryDir fixture;
+    check(fixture.isValid(), "single-view task storage fixture");
+    qputenv("RECON_GUI_STORAGE_TEST", fixture.path().toUtf8());
+    MainWindow window;
+    auto* process = window.findChild<QProcess*>();
+    check(process, "task backend process");
+    const QString testProgram = QCoreApplication::applicationFilePath();
+    process->setCreateProcessArgumentsModifier([testProgram](QProcess::CreateProcessArguments* arguments) {
+        arguments->applicationName = reinterpret_cast<const wchar_t*>(testProgram.utf16());
+        arguments->flags |= 0x08000000; // CREATE_NO_WINDOW; no hardware executable runs.
+    });
+    auto* retain = window.findChild<QCheckBox*>("retainCaptureImagesCheck");
+    auto* captureOutput = window.findChild<QLineEdit*>("singleCaptureOutputEdit");
+    auto* capture = window.findChild<QPushButton*>("singleCaptureReconstructButton");
+    auto* rebuildInput = window.findChild<QLineEdit*>("rebuildGroupInputEdit");
+    auto* rebuildOutput = window.findChild<QLineEdit*>("rebuildGroupOutputEdit");
+    auto* rebuild = window.findChild<QPushButton*>("rebuildGroupButton");
+    check(retain && captureOutput && capture && rebuildInput && rebuildOutput && rebuild,
+          "single-view storage controls");
+    const auto readRecord = [&](const QString& stage) {
+        QFile file(fixture.filePath(stage + QStringLiteral(".json")));
+        check(file.open(QIODevice::ReadOnly), "read intercepted backend record");
+        return QJsonDocument::fromJson(file.readAll()).object();
+    };
+    for (const QString failure : {QString(), QStringLiteral("capture"), QStringLiteral("reconstruct")}) {
+        qputenv("RECON_GUI_STORAGE_TEST_FAIL", failure.toUtf8());
+        for (bool keep : {false, true}) {
+            QFile::remove(fixture.filePath(QStringLiteral("capture.json")));
+            QFile::remove(fixture.filePath(QStringLiteral("reconstruct.json")));
+            const QString output = fixture.filePath(QStringLiteral("result_%1_%2").arg(failure).arg(keep));
+            retain->setChecked(keep);
+            captureOutput->setText(output);
+            capture->click();
+            check(waitFor([&] { return capture->isEnabled() && process->state() == QProcess::NotRunning; }),
+                  "intercepted single-view task finishes");
+            const auto recordedCapture = readRecord(QStringLiteral("capture"));
+            const QString input = recordedCapture.value(QStringLiteral("input")).toString();
+            const QString saved = QDir(output).filePath(QStringLiteral("group_images"));
+            if (keep) {
+                check(QDir::cleanPath(input) == QDir::cleanPath(saved) &&
+                          gui_task_paths::containsCompleteCapture(QDir(saved).filePath(QStringLiteral("group_1"))),
+                      "retained live capture has its sole source copy inside chosen output, including failure");
+            } else {
+                check(!QFileInfo::exists(input) && !QFileInfo::exists(saved),
+                      "unretained live capture removes only owned temporary images on success or failure");
+            }
+            if (failure != QStringLiteral("capture")) {
+                const auto record = readRecord(QStringLiteral("reconstruct"));
+                const auto arguments = record.value(QStringLiteral("arguments")).toArray();
+                check(arguments.contains(QStringLiteral("--no-save-group-images")) &&
+                          !arguments.contains(QStringLiteral("--save-group-images")),
+                      "live reconstruction never makes a second image copy");
+            }
+        }
+    }
+    qunsetenv("RECON_GUI_STORAGE_TEST_FAIL");
+    const QString original = fixture.filePath(QStringLiteral("result__1/group_images/group_1"));
+    for (bool keep : {false, true}) {
+        const QString output = fixture.filePath(QStringLiteral("rebuild_%1").arg(keep));
+        retain->setChecked(keep);
+        rebuildInput->setText(original);
+        rebuildOutput->setText(output);
+        rebuild->click();
+        check(waitFor([&] { return rebuild->isEnabled() && process->state() == QProcess::NotRunning; }),
+              "intercepted existing-image reconstruction finishes");
+        const auto arguments = readRecord(QStringLiteral("reconstruct")).value(QStringLiteral("arguments")).toArray();
+        check(arguments.contains(QStringLiteral("--no-save-group-images")) &&
+                  !arguments.contains(QStringLiteral("--save-group-images")),
+              "existing-image reconstruction never copies source images for either checkbox state");
+        check(!QFileInfo::exists(QDir(output).filePath(QStringLiteral("group_images"))) &&
+                  gui_task_paths::containsCompleteCapture(original),
+              "existing source remains intact without any duplicate in reconstruction output");
+    }
+    qunsetenv("RECON_GUI_STORAGE_TEST");
+}
+#endif
 } // namespace
 int main(int argc, char *argv[]) {
     try {
+#ifdef _WIN32
+        if (qEnvironmentVariableIsSet("RECON_GUI_STORAGE_TEST")) {
+            QCoreApplication app(argc, argv);
+            return simulateStorageBackend();
+        }
+#endif
         QApplication app(argc, argv);
 #ifdef _WIN32
         QFontDatabase::addApplicationFont(qEnvironmentVariable("WINDIR") + QStringLiteral("/Fonts/msyh.ttc"));
@@ -145,7 +271,9 @@ int main(int argc, char *argv[]) {
         auto *servoWriteStatus = window.findChild<QLabel *>("servoWriteStatus");
         auto *reconstructionWriteStatus = window.findChild<QLabel *>("reconstructionWriteStatus");
         auto *icpWriteStatus = window.findChild<QLabel *>("icpWriteStatus");
-        check(pages && pages->count() == 5 && pages->tabText(2) == QStringLiteral("参数配置") &&
+        const int expectedPageCount = 6;
+        check(pages && pages->tabText(5) == QStringLiteral("手动特征对齐"), "manual feature alignment page");
+        check(pages && pages->count() == expectedPageCount && pages->tabText(2) == QStringLiteral("参数配置") &&
                   pages->tabText(3) == QStringLiteral("点云预览") && pages->tabText(4) == QStringLiteral("网格化&&填充"),
               "parameter and point cloud pages follow the existing hardware and reconstruction pages");
         auto *previewPage = window.findChild<PointCloudPreviewDialog *>("pointCloudPreviewPage");
@@ -529,6 +657,9 @@ int main(int argc, char *argv[]) {
         meshInput->setText(meshFixture.filePath(QStringLiteral("other.ply")));
         check(meshPage->result().triangles.isEmpty() && !meshExport->isEnabled(),"changing mesh input invalidates old result");
         backend->shutdown();
+#ifdef _WIN32
+        checkSingleViewStorage();
+#endif
         return 0;
     } catch (const std::exception &error) {
         std::cerr << error.what() << std::endl;

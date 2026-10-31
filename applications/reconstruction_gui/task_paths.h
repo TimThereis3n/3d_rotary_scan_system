@@ -6,6 +6,8 @@
 #include <QDirIterator>
 #include <QFileInfo>
 #include <QStringList>
+#include <QTemporaryDir>
+#include <memory>
 
 #include <stdexcept>
 #include <string>
@@ -15,6 +17,25 @@ namespace gui_task_paths {
 struct SingleGroupInput {
     QString root;
     QString name;
+};
+
+// A retained capture is written directly into the selected result directory.
+// Otherwise only this task's uniquely owned temporary directory is removed.
+struct SingleCaptureStorage {
+    QString inputRoot;
+    std::unique_ptr<QTemporaryDir> temporaryDirectory;
+
+    SingleCaptureStorage(const QString& output, bool retainImages) {
+        if (retainImages) {
+            inputRoot = QDir(output).filePath(QStringLiteral("group_images"));
+        } else {
+            temporaryDirectory = std::make_unique<QTemporaryDir>(
+                QDir(QDir::tempPath()).filePath(QStringLiteral("3drr-single-capture-XXXXXX")));
+            if (!temporaryDirectory->isValid())
+                throw std::runtime_error("Cannot create a temporary single-view capture directory.");
+            inputRoot = temporaryDirectory->path();
+        }
+    }
 };
 
 inline QStringList requiredCaptureImageNames() {

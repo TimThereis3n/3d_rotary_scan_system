@@ -10,7 +10,7 @@ import unittest
 
 ARM64_ROOT = Path(__file__).resolve().parents[2]
 GUI_BINARIES = (
-    "reconstruction_gui", "point_cloud_preview_test", "mesh_processing_test", "task_paths_test",
+    "reconstruction_gui", "manual_alignment_test", "point_cloud_preview_test", "mesh_processing_test", "task_paths_test",
     "camera_parameters_test", "hardware_protocol_test", "hardware_controls_test",
     "dlp_read_timing_test",
 )
@@ -94,8 +94,8 @@ else:
         self.file(path, '#!/bin/sh\nprintf "%s\\n" "${0##*/}" >> "$MOCK_EXECUTIONS"\n')
         path.chmod(0o755)
 
-    def run_script(self, name):
-        return subprocess.run(["bash", str(ARM64_ROOT / "scripts" / name)],
+    def run_script(self, name, *arguments):
+        return subprocess.run(["bash", str(ARM64_ROOT / "scripts" / name), *arguments],
                               env=self.env, text=True, capture_output=True, timeout=30)
 
     def deploy(self):
@@ -130,6 +130,24 @@ else:
         (self.work / "build/rotary_scan/online_scan").unlink()
         self.assertNotEqual(self.run_script("deploy-gui.sh").returncode, 0)
         self.assertFalse((self.root / "contacts").exists())
+
+    def test_gui_only_preserves_native_backends_and_runtime(self):
+        self.deploy()
+        preserved = {}
+        for relative, application in BACKENDS.items():
+            path = self.app / "applications" / application / "build" / Path(relative).name
+            self.file(path, "native CUDA or capture backend\n")
+            preserved[path] = path.read_bytes()
+            (self.work / "build" / relative).unlink()
+        runtime = self.app / "lib/libQt6Core.so.6"
+        self.file(runtime, "repaired private runtime\n")
+        preserved[runtime] = runtime.read_bytes()
+        self.file(self.work / "build/reconstruction_gui/reconstruction_gui", "new GUI\n")
+        result = self.run_script("deploy-gui.sh", "--gui-only")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((self.app / "reconstruction_gui").read_text(), "new GUI\n")
+        for path, contents in preserved.items():
+            self.assertEqual(path.read_bytes(), contents, str(path))
 
     def test_wrong_architecture_fails_before_ssh(self):
         self.env["MOCK_MACHINE"] = "Advanced Micro Devices X86-64"

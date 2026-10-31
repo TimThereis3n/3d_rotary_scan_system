@@ -17,6 +17,8 @@ bash Linux-aarch64/run.sh build-gui
 bash Linux-aarch64/run.sh build-scanners
 # 仅在确实需要更新板端验证包时执行：
 bash Linux-aarch64/run.sh deploy-gui
+# 已有可用运行包，仅更新 GUI，保留板端原生 CUDA 后端和私有运行库：
+bash Linux-aarch64/run.sh deploy-gui --gui-only
 bash Linux-aarch64/run.sh verify-gui
 ```
 
@@ -46,7 +48,8 @@ sysroot、staging、构建输出及板端目录不移动。
 **CUDA 特别说明：**现有交叉编译脚本构建的是 CPU 兼容版本。2026-10-27 的 CUDA 加速
 后端使用 Jetson 本机 CUDA 12.6 原生构建，详见
 [CUDA 构建说明](../applications/reconstruction_cpp/CUDA_ACCELERATION.md)。普通
-`deploy-gui` 会部署 WSL 构建的重建后端，可能覆盖板端 CUDA 版本。确认需要后再部署，
+`deploy-gui` 会部署 WSL 构建的重建后端，可能覆盖板端 CUDA 版本。使用 `deploy-gui --gui-only` 可以仅同步 GUI、GUI 测试及图标，保留既有任务后端、
+Qt/Pylon/Cypress 私有运行库和启动脚本；首次部署仍使用完整方式。完整部署前确认需要，
 更新后检查 `reconstruction_timings.csv` 的 `backend` 列。
 
 完整原理、实际命令、排错和验证边界见根目录

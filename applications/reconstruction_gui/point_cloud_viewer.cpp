@@ -84,18 +84,8 @@ void PointCloudViewer::paintGL() {
     }
     if (vertices_.isEmpty()) return;
 
-    QMatrix4x4 projection;
-    projection.perspective(42.0f, height() > 0 ? float(width()) / float(height()) : 1.0f,
-                           qMax(0.01f, distance_ / 10000.0f), distance_ * 100.0f);
-    QMatrix4x4 view;
-    view.translate(0.0f, 0.0f, -distance_);
-    view.rotate(pitch_, 1.0f, 0.0f, 0.0f);
-    view.rotate(yaw_, 0.0f, 1.0f, 0.0f);
-    // Camera coordinates are X right, Y down, Z forward (millimetres).
-    view.rotate(180.0f, 1.0f, 0.0f, 0.0f);
-    view.translate(-center_);
     program_.bind();
-    program_.setUniformValue("mvp", projection * view);
+    program_.setUniformValue("mvp", viewProjection());
     program_.setUniformValue("pointSize", pointSize_ * float(devicePixelRatioF()));
     vertexBuffer_.bind();
     if (verticesDirty_) {
@@ -126,11 +116,86 @@ void PointCloudViewer::paintGL() {
     program_.disableAttributeArray("position");
     program_.disableAttributeArray("color");
     program_.release();
+    if (!landmarks_.isEmpty()) {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        QFont font = painter.font(); font.setBold(true); painter.setFont(font);
+        for (qsizetype i = 0; i < landmarks_.size(); ++i) {
+            bool visible = false;
+            const auto pixel = projectPoint(landmarks_[i], &visible);
+            if (!visible) continue;
+            painter.setPen(QPen(QColor(255, 172, 36), 2));
+            painter.setBrush(QColor(255, 172, 36, 75));
+            painter.drawEllipse(pixel, 7, 7);
+            painter.setPen(darkBackground_ ? Qt::white : Qt::black);
+            painter.drawText(pixel + QPointF(10, -8), QString::number(landmarkNumbers_.value(i, int(i+1))));
+        }
+    }
+}
+
+QMatrix4x4 PointCloudViewer::viewProjection() const {
+    QMatrix4x4 projection;
+    projection.perspective(42.0f, height() > 0 ? float(width()) / float(height()) : 1.0f,
+                           qMax(0.01f, distance_ / 10000.0f), distance_ * 100.0f);
+    QMatrix4x4 view;
+    view.translate(0, 0, -distance_);
+    view.rotate(pitch_, 1, 0, 0); view.rotate(yaw_, 0, 1, 0);
+    // Camera coordinates are X right, Y down, Z forward (millimetres).
+    view.rotate(180, 1, 0, 0); view.translate(-center_);
+    return projection * view;
+}
+
+QPointF PointCloudViewer::projectPoint(const QVector3D& point, bool* visible) const {
+    const auto clip = viewProjection() * QVector4D(point, 1);
+    const bool inFront = clip.w() > 0 && std::abs(clip.x()) <= clip.w() &&
+        std::abs(clip.y()) <= clip.w() && std::abs(clip.z()) <= clip.w();
+    if (visible) *visible = inFront;
+    if (!inFront) return {};
+    return {(clip.x()/clip.w()+1)*width()/2.0, (1-clip.y()/clip.w())*height()/2.0};
+}
+
+void PointCloudViewer::setPickingEnabled(bool enabled) {
+    pickingEnabled_ = enabled;
+    setToolTip(enabled ? QStringLiteral("Shift + 左键选点；左键拖动旋转，右键拖动平移，滚轮缩放。编号标记可透视显示。") : QString());
+}
+void PointCloudViewer::setLandmarks(const QVector<QVector3D>& points, const QVector<int>& numbers) {
+    landmarks_ = points; landmarkNumbers_ = numbers; update();
+}
+
+bool PointCloudViewer::pickPoint(const QPointF& pixel, QVector3D& point) const {
+    if (!triangles_.isEmpty() || !rect().contains(pixel.toPoint())) return false;
+    // Pick only actually displayed points. First find a nearby occupied screen
+    // pixel, then use its frontmost point so a hidden back face is not selected.
+    const auto mvp = viewProjection();
+    double nearest = 10.0*10.0;
+    QPointF occupied;
+    bool found = false;
+    for (const auto& v : vertices_) {
+        const auto c = mvp * QVector4D(v.x, v.y, v.z, 1);
+        if (c.w() <= 0 || std::abs(c.x()) > c.w() || std::abs(c.y()) > c.w() || std::abs(c.z()) > c.w()) continue;
+        const QPointF p((c.x()/c.w()+1)*width()/2.0, (1-c.y()/c.w())*height()/2.0);
+        const auto d = p-pixel;
+        const double squared = d.x()*d.x()+d.y()*d.y();
+        if (squared <= nearest) { nearest = squared; occupied = p; found = true; }
+    }
+    if (!found) return false;
+    float depth = 2;
+    const double half = qMax(0.75, double(pointSize_)/2.0);
+    for (const auto& v : vertices_) {
+        const auto c = mvp * QVector4D(v.x, v.y, v.z, 1);
+        if (c.w() <= 0 || std::abs(c.z()) > c.w()) continue;
+        const QPointF p((c.x()/c.w()+1)*width()/2.0, (1-c.y()/c.w())*height()/2.0);
+        if (std::abs(p.x()-occupied.x()) <= half && std::abs(p.y()-occupied.y()) <= half && c.z()/c.w() < depth) {
+            depth = c.z()/c.w(); point = QVector3D(v.x, v.y, v.z);
+        }
+    }
+    return depth < 2;
 }
 
 void PointCloudViewer::setGroups(QVector<PointCloudGroupData> groups) {
     triangles_.clear();
     groups_ = std::move(groups);
+    landmarks_.clear(); landmarkNumbers_.clear();
     visibleGroups_.clear();
     if (!groups_.isEmpty()) visibleGroups_.insert(0);
     updateBounds();
@@ -253,10 +318,19 @@ void PointCloudViewer::updateBounds() {
     if (first) minimum_ = maximum_ = {};
 }
 
-void PointCloudViewer::mousePressEvent(QMouseEvent* event) { lastMouse_ = event->pos(); event->accept(); }
+void PointCloudViewer::mousePressEvent(QMouseEvent* event) {
+    lastMouse_ = event->pos();
+    if (pickingEnabled_ && event->button() == Qt::LeftButton && (event->modifiers() & Qt::ShiftModifier)) {
+        QVector3D point;
+        if (pickPoint(event->position(), point)) emit pointPicked(point);
+        event->accept(); return;
+    }
+    event->accept();
+}
 void PointCloudViewer::mouseMoveEvent(QMouseEvent* event) {
     const QPoint delta = event->pos() - lastMouse_;
     lastMouse_ = event->pos();
+    if (pickingEnabled_ && (event->modifiers() & Qt::ShiftModifier)) { event->accept(); return; }
     if (event->buttons() & Qt::LeftButton) {
         yaw_ += delta.x() * 0.5f;
         pitch_ = qBound(-90.0f, pitch_ + delta.y() * 0.5f, 90.0f);
