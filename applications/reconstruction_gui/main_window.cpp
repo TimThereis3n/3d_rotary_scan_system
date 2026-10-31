@@ -2,6 +2,7 @@
 #include "ui_main_window.h"
 #include "point_cloud_preview.h"
 #include "mesh_page.h"
+#include "manual_alignment_page.h"
 #include "led_current_dialog.h"
 #include "task_paths.h"
 
@@ -140,6 +141,7 @@ ui_->setupUi(this);
     meshPage_ = new MeshPage(ui_->mainPages);
     // Escape Qt's mnemonic marker so the tab displays one literal ampersand.
     ui_->mainPages->addTab(meshPage_, QStringLiteral("网格化&&填充"));
+    ui_->mainPages->addTab(new ManualAlignmentPage(ui_->mainPages), QStringLiteral("手动特征对齐"));
     ledCurrentDialog_ = new LedCurrentDialog(this);
     ui_->hardwarePageLayout->setColumnStretch(0, 39);
     ui_->hardwarePageLayout->setColumnStretch(1, 23);
@@ -202,6 +204,9 @@ ui_->setupUi(this);
             widget->setMinimumHeight(qMax(28, widget->sizeHint().height()));
     }
     const auto root = projectRoot();
+    ui_->retainCaptureImagesCheck->setToolTip(QStringLiteral(
+        "仅控制单视角采集与重建中新拍摄的原图。勾选后保存在所选输出目录的 group_images/group_1；"
+        "不勾选则在任务结束后清理临时原图。已有图片重建只读取输入原图，不复制。"));
     setDefaultPath(ui_->cameraCalibrationEdit, root, QStringLiteral("applications/reconstruction_cpp/camera_calibration.yml"));
     setDefaultPath(ui_->calibrationEdit, root, QStringLiteral("applications/reconstruction_matlab/depth_results/depth_calibration.mat"));
     setDefaultPath(ui_->captureGroupOutputEdit, root, QStringLiteral("applications/image_saved/gui_single_group"));
@@ -866,6 +871,8 @@ const QString tiltOffset = QString::number(parameterArmTiltOffsetSpin_->value())
             QStringLiteral("--input"), input, QStringLiteral("--output"), output,
             QStringLiteral("--calibration"), calibration, QStringLiteral("--camera"), cameraCalibration};
         if (!cancellation.isEmpty()) result << QStringLiteral("--cancel-file") << cancellation;
+        // Existing images stay at their source; retained live capture is already in output.
+        result << QStringLiteral("--no-save-group-images");
         appendReconstructionOptions(result, true);
         return result;
     };
@@ -905,6 +912,7 @@ const QString tiltOffset = QString::number(parameterArmTiltOffsetSpin_->value())
     QString program, output, input, groupName, cancelFile, label;
     QStringList arguments, afterCaptureArguments;
     QString afterCaptureProgram;
+    std::unique_ptr<gui_task_paths::SingleCaptureStorage> singleCaptureStorage;
     int groupCount = 0;
     bool usesHardware = false;
     TaskPhase phase = TaskPhase::Running;
@@ -1021,13 +1029,11 @@ const QString tiltOffset = QString::number(parameterArmTiltOffsetSpin_->value())
         case TaskKind::CaptureAndRebuildSingle: {
             label = QStringLiteral("单视角采集与重建");
             requireCalibration();
-            input = outputPathForTimestamp(
-                root.filePath(QStringLiteral("applications/image_saved/static_objects")),
-                QStringLiteral("gui_single_"));
-            if (QFileInfo(input).exists())
-                throw std::runtime_error("Generated capture directory already exists; start the task again for a new session.");
             output = selectedPath(ui_->singleCaptureOutputEdit->text());
             requireOutput(output);
+            singleCaptureStorage = std::make_unique<gui_task_paths::SingleCaptureStorage>(
+                output, ui_->retainCaptureImagesCheck->isChecked());
+            input = singleCaptureStorage->inputRoot;
             cancelFile = newCancelFilePath();
             program = staticExe;
             arguments = {QStringLiteral("--output"), input, QStringLiteral("--cancel-file"), cancelFile};
@@ -1093,10 +1099,10 @@ const QString tiltOffset = QString::number(parameterArmTiltOffsetSpin_->value())
     taskProgram_ = program;
     taskArguments_ = arguments;
     taskInputDirectory_ = input;
+    taskSingleCaptureStorage_ = std::move(singleCaptureStorage);
     taskGroupName_ = groupName;
     taskOutputDirectory_ = output;
-    taskDiscardCaptureImages_ = (task == TaskKind::CaptureAndRebuildSingle &&
-        !ui_->retainCaptureImagesCheck->isChecked()) ||
+    taskDiscardCaptureImages_ =
         (task == TaskKind::CaptureAndRebuildRotary && !ui_->saveOriginalImagesCheck->isChecked());
     taskCancelFile_ = cancelFile;
     postCaptureProgram_ = afterCaptureProgram;
@@ -1152,6 +1158,7 @@ void MainWindow::waitForHardwareRelease(int attemptsLeft) {
     }
     if (attemptsLeft <= 0) {
         pendingTaskStart_ = false;
+        taskSingleCaptureStorage_.reset();
         appendLog(QStringLiteral("等待设备断开超时，任务未启动。请检查设备操作状态。"));
         taskKind_ = TaskKind::None;
         taskPhase_ = TaskPhase::None;
@@ -1395,6 +1402,14 @@ void MainWindow::handleTaskFinished(int exitCode, QProcess::ExitStatus exitStatu
         }
     }
 
+    if (taskSingleCaptureStorage_ && taskSingleCaptureStorage_->temporaryDirectory) {
+        const QString temporaryPath = taskSingleCaptureStorage_->inputRoot;
+        if (taskSingleCaptureStorage_->temporaryDirectory->remove())
+            appendLog(QStringLiteral("未选择保留单视角原图，已清理本次临时采集图像。"));
+        else
+            appendLog(QStringLiteral("无法清理本次临时采集图像：") + temporaryPath);
+    }
+    taskSingleCaptureStorage_.reset();
     if (!taskCancelFile_.isEmpty()) QFile::remove(taskCancelFile_);
     taskKind_ = TaskKind::None;
     taskPhase_ = TaskPhase::None;
@@ -1432,6 +1447,7 @@ void MainWindow::requestStopTask() {
     }
     if (pendingTaskStart_) {
         pendingTaskStart_ = false;
+        taskSingleCaptureStorage_.reset();
         taskKind_ = TaskKind::None;
         taskPhase_ = TaskPhase::None;
         taskUsesHardware_ = false;

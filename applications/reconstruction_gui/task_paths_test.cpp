@@ -42,13 +42,36 @@ int main(int argc, char* argv[]) {
         QTemporaryDir temp;
         check(temp.isValid(), "temporary capture directory");
         check(gui_task_paths::requiredCaptureImageNames().size() == 18, "18 required patterns");
+        const auto result = temp.filePath(QStringLiteral("selected_output"));
+        QString transientPath;
+        {
+            gui_task_paths::SingleCaptureStorage capture(result, false);
+            transientPath = capture.inputRoot;
+            check(capture.temporaryDirectory && QFileInfo(transientPath).isDir(),
+                  "unretained capture owns a temporary directory");
+            writeCompleteCapture(QDir(transientPath).filePath(QStringLiteral("group_1")));
+            check(!QFileInfo::exists(result), "temporary capture creates no permanent source copy");
+        }
+        check(!QFileInfo::exists(transientPath), "owned temporary capture is cleaned at task end");
+        {
+            gui_task_paths::SingleCaptureStorage capture(result, true);
+            check(!capture.temporaryDirectory &&
+                      capture.inputRoot == QDir(result).filePath(QStringLiteral("group_images")),
+                  "retained capture writes directly into selected result");
+            writeCompleteCapture(QDir(capture.inputRoot).filePath(QStringLiteral("group_1")));
+        }
+        check(gui_task_paths::containsCompleteCapture(QDir(result).filePath(QStringLiteral("group_images/group_1"))),
+              "retained images outlive task storage ownership");
+        // Keep retention fixtures separate from the input-resolution checks below.
+        QTemporaryDir inputs;
+        check(inputs.isValid(), "independent input-resolution fixture");
         expectRejected(temp.filePath(QStringLiteral("missing")));
-        expectRejected(temp.path());
+        expectRejected(inputs.path());
 
-        const auto named = temp.filePath(QStringLiteral("named_capture"));
+        const auto named = inputs.filePath(QStringLiteral("named_capture"));
         writeCompleteCapture(named);
         expectResolved(named, named);
-        expectResolved(temp.path(), named);
+        expectResolved(inputs.path(), named);
         check(gui_task_paths::missingCaptureImages(named).isEmpty(), "complete capture");
 
         const auto white = QDir(named).filePath(QStringLiteral("white.bmp"));
@@ -65,11 +88,11 @@ int main(int argc, char* argv[]) {
         check(QDir().rmdir(white), "remove fixture directory");
         writeCompleteCapture(named);
 
-        const auto second = temp.filePath(QStringLiteral("other/group_001"));
+        const auto second = inputs.filePath(QStringLiteral("other/group_001"));
         writeCompleteCapture(second);
-        expectRejected(temp.path());
+        expectRejected(inputs.path());
         expectResolved(second, second);
-        expectResolved(temp.filePath(QStringLiteral("other")), second);
+        expectResolved(inputs.filePath(QStringLiteral("other")), second);
 
         QTemporaryDir unicodeRoot;
         check(unicodeRoot.isValid(), "temporary Unicode capture directory");

@@ -124,6 +124,8 @@ add_executable(reconstruction_gui
     mesh_processing.cpp mesh_processing.h
     mesh_page.cpp mesh_page.h)
 
+target_sources(reconstruction_gui PRIVATE manual_alignment.cpp manual_alignment.h
+    manual_alignment_page.cpp manual_alignment_page.h)
 if(WIN32)
     # Desktop GUI has no companion console; tests remain console executables.
     set_target_properties(reconstruction_gui PROPERTIES WIN32_EXECUTABLE TRUE)
@@ -180,6 +182,23 @@ endif()
 
 include(CTest)
 if(BUILD_TESTING)
+    add_executable(manual_alignment_test manual_alignment_test.cpp
+        manual_alignment.cpp manual_alignment.h manual_alignment_page.cpp manual_alignment_page.h
+        point_cloud_data.cpp point_cloud_data.h point_cloud_viewer.cpp point_cloud_viewer.h)
+    target_link_libraries(manual_alignment_test PRIVATE Qt6::Widgets gui_point_cloud_dependencies)
+    if(MSVC)
+        target_compile_options(manual_alignment_test PRIVATE /W4 /permissive- /utf-8)
+    endif()
+    copy_gui_pcl_runtime(manual_alignment_test)
+    add_test(NAME manual_alignment_test COMMAND manual_alignment_test)
+    set_tests_properties(manual_alignment_test PROPERTIES TIMEOUT 120 LABELS "cli"
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    if(WIN32)
+        set_tests_properties(manual_alignment_test PROPERTIES ENVIRONMENT
+            "QT_QPA_PLATFORM=offscreen;QT_QPA_PLATFORM_PLUGIN_PATH=${QT_BIN_DIR}/../plugins/platforms")
+        add_test(NAME manual_alignment_render_test COMMAND manual_alignment_test --render)
+        set_tests_properties(manual_alignment_render_test PROPERTIES TIMEOUT 120 LABELS "gui")
+    endif()
     add_executable(mesh_processing_test mesh_processing_test.cpp
         mesh_processing.cpp mesh_processing.h point_cloud_data.cpp point_cloud_data.h)
     target_link_libraries(mesh_processing_test PRIVATE Qt6::Widgets gui_point_cloud_dependencies)

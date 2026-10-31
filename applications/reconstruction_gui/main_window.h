@@ -1,4 +1,6 @@
 #pragma once
+#include <memory>
+namespace gui_task_paths { struct SingleCaptureStorage; }
 
 #include <QMainWindow>
 #include <QHash>
@@ -122,6 +124,7 @@ LedCurrentDialog* ledCurrentDialog_ = nullptr;
     QString postCaptureProgram_;
     QStringList postCaptureArguments_;
     QString taskInputDirectory_;
+    std::unique_ptr<gui_task_paths::SingleCaptureStorage> taskSingleCaptureStorage_;
     QString taskGroupName_;
     QString taskOutputDirectory_;
     QString taskCancelFile_;

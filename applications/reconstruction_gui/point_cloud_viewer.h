@@ -10,6 +10,7 @@
 #include <QVector3D>
 #include <QVector>
 #include <QColor>
+#include <QMatrix4x4>
 
 class QMouseEvent;
 class QWheelEvent;
@@ -45,9 +46,15 @@ public:
     bool renderingReady() const;
     QVector3D minimum() const;
     QVector3D maximum() const;
+    void setPickingEnabled(bool enabled);
+    void setLandmarks(const QVector<QVector3D>& points, const QVector<int>& numbers);
+    qsizetype landmarkCount() const { return landmarks_.size(); }
+    bool pickPoint(const QPointF& pixel, QVector3D& point) const;
+    QPointF projectPoint(const QVector3D& point, bool* visible = nullptr) const;
 
 signals:
     void viewChanged();
+    void pointPicked(QVector3D point);
 
 protected:
     void initializeGL() override;
@@ -63,6 +70,7 @@ private:
     void rebuildVertices();
     void cleanupGL();
     void updateBounds();
+    QMatrix4x4 viewProjection() const;
 
     QVector<PointCloudGroupData> groups_;
     QVector<quint32> triangles_;
@@ -84,4 +92,7 @@ private:
     bool verticesDirty_ = true;
     QString renderingError_;
     int colorMode_ = 0;
+    bool pickingEnabled_ = false;
+    QVector<QVector3D> landmarks_;
+    QVector<int> landmarkNumbers_;
 };
