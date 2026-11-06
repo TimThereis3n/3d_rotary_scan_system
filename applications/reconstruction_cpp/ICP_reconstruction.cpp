@@ -2,6 +2,7 @@
 #include "../capture_completion.h"
 #include "pipeline_queue.h"
 #include "pipeline_tests.h"
+#include "t16_reconstruction.h"
 #if RECONSTRUCTION_HAS_CUDA
 #include "cuda_phase.h"
 #endif
@@ -60,6 +61,9 @@ constexpr int kExpectedBits = 6;
 // Selected once before workers start; the original CPU path remains an oracle.
 std::string reconstructionBackend = "auto";
 bool reconstructionCache = true;
+int reconstructionFrames = 18;
+std::unique_ptr<t16::Reconstruction> t16Reconstruction;
+fs::path t16CancellationFile;
 fs::path reconstructionTimingDirectory;
 struct PhaseTiming {
     double readSeconds = 0, kernelSeconds = 0;
@@ -383,6 +387,11 @@ CameraCalibration loadCameraCalibration(const fs::path& fileName, int expectedWi
     cv::Mat tangential;
     storage["radial_distortion"] >> radial;
     storage["tangential_distortion"] >> tangential;
+    if (reconstructionFrames==16) {
+        storage["K"] >> intrinsic;
+        storage["radial"] >> radial;
+        storage["tangential"] >> tangential;
+    }
     if (camera.width<1 || camera.height<1 ||
         (expectedWidth>0 && camera.width != expectedWidth) ||
         (expectedHeight>0 && camera.height != expectedHeight) || intrinsic.rows != 3 || intrinsic.cols != 3) {
@@ -1048,6 +1057,7 @@ struct ReconstructedGroup {
     cv::Mat phaseValid;
     cv::Mat depth;
     cv::Mat depthValid;
+    cv::Mat directEvidence;
     std::vector<Point3f> points;
     DepthStats depthStats;
     FilterStats pointStats;
@@ -1237,6 +1247,34 @@ ReconstructedGroup reconstructGroup(const fs::path& groupPath, DepthCalibrationR
                                     bool opticalQuality = true, const fs::path& qualityDirectory = {},
                                     const DepthOptions& depthOptions = DepthOptions{},
                                     const PointCloudOptions& pointOptions = PointCloudOptions{}) {
+    if (t16Reconstruction) {
+        auto native = t16Reconstruction->reconstruct(groupPath, t16CancellationFile);
+        ReconstructedGroup output;
+        output.phase = native.phase; output.depth = native.depth;
+        output.directEvidence = native.evidence;
+        output.phaseValid = cv::Mat::zeros(output.phase.size(), CV_8U);
+        output.depthValid = cv::Mat::zeros(output.depth.size(), CV_8U);
+        for (int row=0;row<output.depth.rows;++row) for(int col=0;col<output.depth.cols;++col) {
+            if(std::isfinite(output.phase.at<float>(row,col))) output.phaseValid.at<std::uint8_t>(row,col)=255;
+            const float z=output.depth.at<float>(row,col);
+            if(std::isfinite(z) && z>=minDepthMM && z<=maxDepthMM) output.depthValid.at<std::uint8_t>(row,col)=255;
+            else { output.depth.at<float>(row,col)=std::numeric_limits<float>::quiet_NaN(); output.directEvidence.at<std::uint8_t>(row,col)=0; }
+        }
+        for(int i=0;i<native.points.rows;++i) {
+            const float* p=native.points.ptr<float>(i);
+            if(p[2]>=minDepthMM && p[2]<=maxDepthMM) output.points.push_back({p[0],p[1],p[2]});
+        }
+        output.depthStats.inputPixels=output.depthStats.outputPixels=output.points.size();
+        if(!validationDirectory.empty()) {
+            writeFloatMatrix(validationDirectory/"phase_f32.bin",output.phase);
+            writeFloatMatrix(validationDirectory/"depth_f32.bin",output.depth);
+            writeBinaryPly(validationDirectory/"raw_points.ply",output.points);
+            cv::imwrite((validationDirectory/"direct_evidence.png").string(),output.directEvidence);
+        }
+        output.points=postprocessPointCloud(output.points,pointOptions,output.pointStats,validationDirectory);
+        if(output.points.empty()) throw std::runtime_error("No T16 points remain after the configured limits/filter.");
+        return output;
+    }
     const auto reconstructionStarted = ReconstructionClock::now();
     ReconstructedGroup result;
     result.phase = decodeGroupPhase(groupPath, calibration.height(), calibration.width(),
@@ -1380,6 +1418,11 @@ void saveGroupMaps(const fs::path& outputRoot, const std::string& groupName,
     fs::create_directories(directory);
     writeScaled16(directory / "absolute_phase_raw16.png", group.phase, group.phaseValid, 100.0f);
     writeScaled16(directory / "depth_raw16.png", group.depth, group.depthValid, 100.0f);
+    if(reconstructionFrames==16) {
+        writeFloatMatrix(directory/"continuous_depth_f32.bin",group.depth);
+        if(!cv::imwrite((directory/"direct_evidence.png").string(),group.directEvidence))
+            throw std::runtime_error("Cannot save T16 direct evidence.");
+    }
     if (!cv::imwrite((directory / "valid_mask.png").string(), group.depthValid)) {
         throw std::runtime_error("Could not save valid mask for " + groupName);
     }
@@ -1389,7 +1432,7 @@ void saveGroupImages(const fs::path& outputRoot, const std::string& groupName,
                      const fs::path& inputDirectory) {
     const fs::path outputDirectory = outputRoot / "group_images" / groupName;
     fs::create_directories(outputDirectory);
-    for (const auto& name : capture_completion::patternNames()) {
+    for (const auto& name : capture_completion::patternNames(reconstructionFrames)) {
         const fs::path source = inputDirectory / name;
         if (!fs::is_regular_file(source)) {
             throw std::runtime_error("Missing source image for " + groupName + ": " + source.string());
@@ -1399,6 +1442,8 @@ void saveGroupImages(const fs::path& outputRoot, const std::string& groupName,
 }
 
 struct ProgramOptions {
+    int patternFrames = 18;
+    bool t16Visibility = false;
     fs::path projectDirectory;
     fs::path inputRoot;
     fs::path calibrationFile;
@@ -1549,6 +1594,8 @@ void applyCapturePoseMetadata(recon::ScanGroup& group, const CapturePoseMetadata
 }
 
 void printUsage() {
+    std::cout << "Native T16: --pattern-set t16-gc5 --calibration measured.mat --camera native_runtime.yml\n"
+                 "  --t16-visibility adds separate supported/unknown/conflicting clouds; ordinary merged remains the default.\n";
     std::cout << "Reconstruction acceleration: --reconstruction-backend auto|cpu|cuda (default auto)\n"
                  "  --no-reconstruction-cache disables calibration/ray reuse for regression comparison\n"
                  "  --phase-backend-self-test --output DIR compares CPU/CUDA phase and optical gates\n";
@@ -1598,6 +1645,12 @@ ProgramOptions parseArguments(int argc, char** argv) {
         if (arg == "--help" || arg == "-h") {
             printUsage();
             std::exit(0);
+        } else if (arg == "--pattern-set") {
+            const auto value=nextValue("--pattern-set");
+            if(value!="legacy18" && value!="t16-gc5") throw std::runtime_error("Invalid --pattern-set.");
+            options.patternFrames=value=="t16-gc5"?16:18;
+        } else if (arg == "--t16-visibility") {
+            options.t16Visibility=true;
         } else if (arg == "--inspect-calibration") {
             options.inspectCalibration = true;
         } else if (arg == "--phase-a-only") {
@@ -1737,8 +1790,8 @@ ProgramOptions parseArguments(int argc, char** argv) {
             std::size_t consumed = 0;
             options.postprocessVoxelMM = std::stod(value, &consumed);
             if (consumed != value.size() || !std::isfinite(options.postprocessVoxelMM) ||
-                options.postprocessVoxelMM < 0.01 || options.postprocessVoxelMM > 10.0)
-                throw std::runtime_error("--postprocess-voxel-mm must be finite and in [0.01,10].");
+                options.postprocessVoxelMM < 0.0 || options.postprocessVoxelMM > 10.0)
+                throw std::runtime_error("--postprocess-voxel-mm must be finite and in [0,10].");
         } else if (arg == "--statistical-neighbors") {
             const auto value = nextValue("--statistical-neighbors");
             std::size_t consumed = 0;
@@ -1850,6 +1903,13 @@ ProgramOptions parseArguments(int argc, char** argv) {
         throw std::runtime_error("--pipeline-full-scan requires all groups and rotary reconstruction settings.");
     if (options.saveCoarsePointClouds && !options.fullScan && !options.pipelineFullScan)
         throw std::runtime_error("--save-coarse-pointclouds requires --full-scan or --pipeline-full-scan.");
+    if(options.t16Visibility && (options.patternFrames!=16 || (!options.fullScan && !options.pipelineFullScan)))
+        throw std::runtime_error("--t16-visibility requires a T16 full scan.");
+    if(options.patternFrames==16) {
+        if(!options.opticalQuality || options.strictMultiviewFilter || options.trustedMultiviewFilter || options.multiviewOnly)
+            throw std::runtime_error("T16 uses its calibrated optical gates and optional --t16-visibility; legacy T40 quality/voting switches cannot be mixed.");
+        options.multiviewFilter=false;
+    }
     return options;
 }
 
@@ -1887,8 +1947,7 @@ recon::RegistrationMode selectedMode(const ProgramOptions& options, bool scan) {
     if (options.registrationMode == "axis-plane") return recon::RegistrationMode::AxisPointToPlane;
     return recon::RegistrationMode::LegacyAxis;
 }
-// Both MATLAB pcwrite and this program write XYZ-only float32 binary PLY.
-// Reject other layouts explicitly instead of silently interpreting extra properties.
+// MATLAB pcwrite may append RGB bytes to float32 XYZ; reject other layouts.
 std::vector<Point3f> readLocalPly(const fs::path& fileName) {
     std::ifstream input(fileName, std::ios::binary);
     if (!input) throw std::runtime_error("Cannot open input cloud: " + fileName.string());
@@ -1904,23 +1963,28 @@ std::vector<Point3f> readLocalPly(const fs::path& fileName) {
         if (line == "format binary_little_endian 1.0") binary = true;
         if (line.rfind("element ", 0) == 0) {
             if (line.rfind("element vertex ", 0) != 0)
-                throw std::runtime_error("Only XYZ vertex PLY is supported.");
+                throw std::runtime_error("Only XYZ vertex PLY with optional RGB is supported.");
             count = std::stoull(line.substr(15)); vertex = true;
         }
         if (line.rfind("property ", 0) == 0) properties.push_back(line);
     }
     const std::vector<std::string> expected{"property float x", "property float y", "property float z"};
-    if (!end || !binary || !vertex || properties != expected || count == 0)
-        throw std::runtime_error("Expected non-empty binary little-endian float XYZ PLY: " + fileName.string());
+    auto colored = expected;
+    colored.insert(colored.end(), {"property uchar red", "property uchar green", "property uchar blue"});
+    const bool hasColor = properties == colored;
+    if (!end || !binary || !vertex || (properties != expected && !hasColor) || count == 0)
+        throw std::runtime_error("Expected non-empty binary little-endian float XYZ PLY with optional RGB: " + fileName.string());
+    const std::uint64_t stride = hasColor ? 15 : 12;
     const auto payload = input.tellg();
     input.seekg(0, std::ios::end);
-    if (static_cast<std::uint64_t>(input.tellg() - payload) != static_cast<std::uint64_t>(count) * 12)
+    if (static_cast<std::uint64_t>(input.tellg() - payload) != static_cast<std::uint64_t>(count) * stride)
         throw std::runtime_error("PLY payload size does not match header.");
     input.seekg(payload);
     std::vector<Point3f> points(count);
     for (auto& point : points) {
         float values[3];
         input.read(reinterpret_cast<char*>(values), sizeof(values));
+        if (hasColor) input.ignore(3);
         point = {values[0], values[1], values[2]};
         if (!std::isfinite(point.x) || !std::isfinite(point.y) || !std::isfinite(point.z))
             throw std::runtime_error("Input PLY contains non-finite coordinates.");
@@ -2162,6 +2226,7 @@ void saveScanReports(const recon::ScanResult& scan, const ProgramOptions& option
         << "preferredReferenceGap" << 4 << "halfRangeRule" << (scheduledPoses ?
             "10 degrees for scheduled pose pairs" : "max(10,5*abs(groupID-referenceID))")
         << "referencePolicy" << (options.exhaustiveReferences ? "exhaustive" : "nearest-accepted")
+        << "patternFrames" << options.patternFrames << "t16Visibility" << static_cast<int>(options.t16Visibility)
         << "candidateThreads" << options.candidateThreads
         << "opticalQualityEnabled" << static_cast<int>(options.opticalQuality)
         << "normalizedModulationMinimum" << 0.20 << "fourStepClosureMaximum" << 0.20
@@ -2280,7 +2345,8 @@ void saveScanReports(const recon::ScanResult& scan, const ProgramOptions& option
                      << "visibilityRejectedFile" << fs::absolute(directory / "rejected_pointclouds" /
                         (g.name+"_visibility_rejected_local.ply")).string();
         }
-        if (g.status == recon::GroupStatus::Registered && options.saveRegistrationDiagnostics) {
+        // Fusion needs the accepted poses even when bulky pair diagnostics are disabled.
+        if (g.status == recon::GroupStatus::Registered) {
             jsonPose(json, "globalPose", g.global); jsonPose(json, "relativePose", g.relative);
         }
         json << "attemptIndices" << "[";
@@ -2365,6 +2431,85 @@ std::vector<Point3f> mergeRegisteredGroups(const recon::ScanResult& scan) {
     if (merged.size() != count || ids.size() != scan.registeredCount)
         throw std::runtime_error("Fusion lost or duplicated a group.");
     return merged;
+}
+
+// Same final-pose checks and direct-depth visibility rules as the validated
+// MATLAB T16 workflow. Never changes poses or replaces the ordinary merge.
+void finishT16Scan(const recon::ScanResult& scan,const ProgramOptions& options,const fs::path& mapsRoot) {
+    if(options.patternFrames!=16 || !scan.complete)return;
+    int first=std::numeric_limits<int>::max(),last=-1;
+    for(const auto& g:scan.groups){if(!g.poseValid)throw std::runtime_error("T16 scan requires matching capture_schedule.csv.");first=std::min(first,g.panPosition);last=std::max(last,g.panPosition);}
+    if(first<last){
+        std::map<int,recon::Points> clouds;
+        for(const auto& g:scan.groups)if(g.panPosition==first || g.panPosition==last)
+            clouds[g.id]=recon::transformPoints(registrationPoints(voxelAverage(floatPoints(g.localPoints),.75)),g.global);
+        std::ofstream csv(options.outputDirectory/"loop_quality.csv");csv<<std::setprecision(17)<<"sourceId,targetId,overlap,rmseMM\n";int passed=0,pairs=0;
+        for(const auto& a:scan.groups)if(a.panPosition==last)for(const auto& b:scan.groups)if(b.panPosition==first){
+            auto forward=recon::nearestSquaredDistances(clouds.at(a.id),clouds.at(b.id)),backward=recon::nearestSquaredDistances(clouds.at(b.id),clouds.at(a.id));
+            auto overlap=[](const std::vector<double>& d){return double(std::count_if(d.begin(),d.end(),[](double z){return z<=4.;}))/d.size();};
+            const double fraction=std::min(overlap(forward),overlap(backward));
+            std::sort(forward.begin(),forward.end());std::sort(backward.begin(),backward.end());
+            const auto nf=std::max<std::size_t>(1,static_cast<std::size_t>(std::ceil(forward.size()*.35))),nb=std::max<std::size_t>(1,static_cast<std::size_t>(std::ceil(backward.size()*.35)));
+            const double rmse=std::sqrt((std::accumulate(forward.begin(),forward.begin()+nf,0.)+std::accumulate(backward.begin(),backward.begin()+nb,0.))/(nf+nb));
+            csv<<a.id<<','<<b.id<<','<<fraction<<','<<rmse<<'\n';passed+=fraction>=.3 && rmse<=1.;++pairs;
+        }
+        if(!csv)throw std::runtime_error("Cannot write T16 loop quality.");
+        std::cout<<"[Loop] accepted "<<passed<<'/'<<pairs<<" first/last azimuth pairs."<<std::endl;
+        if(!passed)throw std::runtime_error("T16 first/last geometry check failed; final fusion withheld.");
+    }else std::cout<<"[Loop] skipped: replay contains only one azimuth position."<<std::endl;
+    if(!options.t16Visibility)return;
+    if(first==last || last-first>=63)throw std::runtime_error("T16 visibility requires multiple independent azimuths.");
+    CameraCalibration camera=loadCameraCalibration(options.cameraFile,0,0);
+    cv::FileStorage runtime(options.cameraFile.string(),cv::FileStorage::READ);cv::Mat K,radial,tangent;
+    runtime["K"]>>K;runtime["radial"]>>radial;runtime["tangential"]>>tangent;
+    auto project=[&](const Eigen::RowVector3d& point)->Eigen::Vector2d{const double z=point.z();if(z<=0 || !std::isfinite(z))return Eigen::Vector2d::Constant(std::numeric_limits<double>::quiet_NaN());
+        const double x=point.x()/z,y=point.y()/z,r2=x*x+y*y;
+        double factor=1+radial.at<double>(0)*r2+radial.at<double>(1)*r2*r2;if(radial.total()>2)factor+=radial.at<double>(2)*r2*r2*r2;
+        const double xd=x*factor+2*tangent.at<double>(0)*x*y+tangent.at<double>(1)*(r2+2*x*x),yd=y*factor+tangent.at<double>(0)*(r2+2*y*y)+2*tangent.at<double>(1)*x*y;
+        return Eigen::Vector2d(K.at<double>(0,0)*xd+K.at<double>(0,1)*yd+K.at<double>(0,2),K.at<double>(1,1)*yd+K.at<double>(1,2));};
+    std::vector<cv::Mat> maps,evidence;
+    for(const auto& g:scan.groups){const auto folder=mapsRoot/g.name;cv::Mat map(camera.height,camera.width,CV_32F);
+        std::ifstream input(folder/"continuous_depth_f32.bin",std::ios::binary);input.read(reinterpret_cast<char*>(map.data),static_cast<std::streamsize>(map.total()*sizeof(float)));
+        if(!input || input.peek()!=std::char_traits<char>::eof())throw std::runtime_error("Missing/invalid T16 floating depth map: "+folder.string());
+        auto mask=cv::imread((folder/"direct_evidence.png").string(),cv::IMREAD_GRAYSCALE);
+        if(mask.empty() || mask.size()!=map.size())throw std::runtime_error("Missing T16 direct measurement evidence.");
+        map.setTo(std::numeric_limits<float>::quiet_NaN(),mask==0);maps.push_back(map);evidence.push_back(mask);
+    }
+    const auto output=options.outputDirectory/"fusion";fs::create_directories(output);
+    std::ofstream csv(output/"fusion_quality.csv");csv<<"group,total,supported,uncertain,conflicting\n";
+    std::vector<Point3f> supported,uncertain,conflicting;
+    auto bits=[](std::uint64_t word){int n=0;while(word){word&=word-1;++n;}return n;};
+    auto sample=[](const cv::Mat& map,const Eigen::Vector2d& uv){if(!uv.allFinite())return std::numeric_limits<double>::quiet_NaN();
+        const int c=static_cast<int>(std::floor(uv.x()))-1,r=static_cast<int>(std::floor(uv.y()))-1;if(c<0 || r<0 || c+1>=map.cols || r+1>=map.rows)return std::numeric_limits<double>::quiet_NaN();
+        const double a=map.at<float>(r,c),b=map.at<float>(r,c+1),d=map.at<float>(r+1,c),e=map.at<float>(r+1,c+1);
+        if(!std::isfinite(a) || !std::isfinite(b) || !std::isfinite(d) || !std::isfinite(e) || std::max({a,b,d,e})-std::min({a,b,d,e})>2.)return std::numeric_limits<double>::quiet_NaN();
+        const double u=uv.x()-(c+1),v=uv.y()-(r+1);return a*(1-u)*(1-v)+b*u*(1-v)+d*(1-u)*v+e*u*v;};
+    for(std::size_t i=0;i<scan.groups.size();++i){const auto& g=scan.groups[i];std::size_t good=0,unknown=0,bad=0;
+        std::vector<std::uint8_t> classes(static_cast<std::size_t>(g.localPoints.rows()));
+        for(Eigen::Index n=0;n<g.localPoints.rows();++n){if(n%60000==0 && !options.cancellationFile.empty() && fs::exists(options.cancellationFile))throw std::runtime_error("T16 visibility cancelled.");
+            const Eigen::RowVector3d local=g.localPoints.row(n),global=local*g.global.R+g.global.t;std::uint64_t support=0,conflict=0;
+            const auto own=project(local);if(own.allFinite()){const int c=static_cast<int>(std::round(own.x()))-1,r=static_cast<int>(std::round(own.y()))-1;
+                if(c>=0 && r>=0 && c<camera.width && r<camera.height && evidence[i].at<std::uint8_t>(r,c))support|=std::uint64_t(1)<<(g.panPosition-first);}
+            for(std::size_t j=0;j<scan.groups.size();++j){if(i==j)continue;const auto& target=scan.groups[j];
+                const Eigen::RowVector3d point=(global-target.global.t)*target.global.R.transpose();const double observed=sample(maps[j],project(point));
+                if(!std::isfinite(observed) || observed<=0 || point.z()<=0)continue;const double delta=point.z()-observed;
+                if(std::abs(delta)<=1.)support|=std::uint64_t(1)<<(target.panPosition-first);
+                else if(delta< -1.)conflict|=std::uint64_t(1)<<(target.panPosition-first);
+            }
+            const Point3f p{static_cast<float>(global.x()),static_cast<float>(global.y()),static_cast<float>(global.z())};
+            if(bits(conflict)>=2){conflicting.push_back(p);++bad;classes[static_cast<std::size_t>(n)]=2;}
+            else if(bits(support)>=2){supported.push_back(p);++good;classes[static_cast<std::size_t>(n)]=1;}
+            else{uncertain.push_back(p);++unknown;}
+        }
+        csv<<g.name<<','<<g.localPoints.rows()<<','<<good<<','<<unknown<<','<<bad<<'\n';
+        std::ofstream mask(output/(g.name+"_classification_u8.bin"),std::ios::binary);mask.write(reinterpret_cast<const char*>(classes.data()),classes.size());
+        if(!mask)throw std::runtime_error("Cannot write T16 visibility classes.");
+        std::cout<<"[Fusion] "<<g.name<<": supported="<<good<<" uncertain="<<unknown<<" conflicting="<<bad<<std::endl;
+    }
+    if(!csv || supported.empty())throw std::runtime_error("No supported T16 visibility points, or report write failed.");
+    writeBinaryPly(output/"fusion_supported.ply",voxelAverage(supported,options.finalFusionVoxelMM));
+    if(!uncertain.empty())writeBinaryPly(output/"fusion_unverified.ply",voxelAverage(uncertain,options.finalFusionVoxelMM));
+    if(!conflicting.empty())writeBinaryPly(output/"fusion_conflicting.ply",voxelAverage(conflicting,options.finalFusionVoxelMM));
 }
 
 void writeLivePreview(const recon::ScanResult& scan, const ProgramOptions& options) {
@@ -2499,6 +2644,7 @@ int writeFinalFusionFromScan(recon::ScanResult& scan, ProgramOptions options,
     options.inputRoot = inputRoot;
     options.outputDirectory = outputDirectory;
     options.mapsDirectory = mapsRoot / "group_maps";
+    finishT16Scan(scan,options,options.mapsDirectory);
     ScanOutput output;
     output.elapsedSeconds = elapsedSeconds;
     CameraCalibration camera;
@@ -2722,6 +2868,31 @@ int runMultiviewTrial(const ProgramOptions& options) {
 }
 
 int runScanSelfTests(const ProgramOptions& options) {
+    // Check MATLAB's interleaved XYZ/RGB layout, including the second vertex stride.
+    {
+        fs::create_directories(options.outputDirectory);
+        const auto file = options.outputDirectory / "matlab_rgb.ply";
+        {
+            std::ofstream stream(file, std::ios::binary);
+            stream << "ply\nformat binary_little_endian 1.0\nelement vertex 2\n"
+                   << "property float x\nproperty float y\nproperty float z\n"
+                   << "property uchar red\nproperty uchar green\nproperty uchar blue\nend_header\n";
+            for (const auto& values : {std::array<float,3>{1.25f,-2.5f,375.0f},
+                                      std::array<float,3>{3.5f,4.75f,401.0f}}) {
+                const unsigned char color[3] = {7,128,255};
+                stream.write(reinterpret_cast<const char*>(values.data()), 12);
+                stream.write(reinterpret_cast<const char*>(color), 3);
+            }
+        }
+        const auto points = readLocalPly(file);
+        if (points.size()!=2 || points[0].x!=1.25f || points[0].y!=-2.5f ||
+            points[1].x!=3.5f || points[1].y!=4.75f || points[1].z!=401.0f)
+            throw std::runtime_error("MATLAB colored PLY stride regression.");
+        fs::resize_file(file, fs::file_size(file)-1);
+        bool rejected = false;
+        try { readLocalPly(file); } catch (const std::runtime_error&) { rejected = true; }
+        if (!rejected) throw std::runtime_error("Truncated colored PLY was accepted.");
+    }
     // Exercise the real CSV reader, including the non-capture return rows.
     for (const int positions : {6, 8}) {
         const auto directory = options.outputDirectory / ("schedule_" + std::to_string(positions));
@@ -2767,6 +2938,26 @@ int runScanSelfTests(const ProgramOptions& options) {
         saveScanReports(results[i], testOptions, output, directory);
         for (std::size_t a = 0; a < results[i].attempts.size(); ++a)
             saveRegistrationDiagnostics(directory / "attempts" / std::to_string(a), results[i].attempts[a].result);
+    }
+    // The compact report is also the downstream MATLAB fusion input.
+    {
+        auto compactOptions = testOptions;
+        compactOptions.saveRegistrationDiagnostics = false;
+        const auto directory = options.outputDirectory / "compact_report";
+        saveScanReports(results.front(), compactOptions, ScanOutput{}, directory);
+        cv::FileStorage report((directory / "scan_run.json").string(), cv::FileStorage::READ);
+        if (!report.isOpened() || report["attempts"].size() != 0)
+            throw std::runtime_error("Compact registration report diagnostics regression.");
+        int poses = 0;
+        for (const auto& group : report["groups"]) {
+            if (static_cast<std::string>(group["status"]) != "Registered") continue;
+            if (group["globalPose"]["Rrow"].size() != 3 ||
+                group["globalPose"]["trow"].size() != 1 || group["relativePose"].empty())
+                throw std::runtime_error("Compact report lost a pose required for fusion.");
+            ++poses;
+        }
+        if (poses != static_cast<int>(results.front().registeredCount))
+            throw std::runtime_error("Compact report registered pose count regression.");
     }
     std::cout << "Scan recovery tests passed: 19 Pending -> 20 via 18 at -36 deg -> 19 via 20 at +18 deg; "
                  "global poses, dependency graph, unique fusion, unresolved and invalid-anchor diagnostics.\n";
@@ -2815,6 +3006,7 @@ int runFullScan(const ProgramOptions& options) {
     } else if (options.multiviewFilter) {
         camera = loadCameraCalibration(options.cameraFile, 0, 0);
     }
+    const auto t16MapsRoot=options.saveGroupMaps?options.outputDirectory:options.outputDirectory/".t16_cache";
     for (auto& group : groups) {
         if (cancellationRequested()) throw std::runtime_error("Scan cancelled between reconstruction groups.");
         std::cout << "[" << group.id << '/' << options.expectedGroups << "] Loading " << group.name << std::endl;
@@ -2835,7 +3027,7 @@ int runFullScan(const ProgramOptions& options) {
                     validation, options.opticalQuality,
                     options.saveGroupMaps ? options.outputDirectory / "group_maps" / group.name : fs::path{},
                     depthOptions, configuredPointCloudOptions(options));
-                if (options.saveGroupMaps) saveGroupMaps(options.outputDirectory, group.name, reconstructed);
+                if (options.saveGroupMaps || options.t16Visibility) saveGroupMaps(t16MapsRoot, group.name, reconstructed);
                 cloud = std::move(reconstructed.points);
             }
             const auto localOutput = options.outputDirectory / "group_pointclouds" / (group.name + "_postprocessed_local.ply");
@@ -2930,6 +3122,9 @@ int runFullScan(const ProgramOptions& options) {
     }
     std::cout << "Axis: " << scan.effectiveRegistration.axis.transpose()
         << "; " << scan.axisEstimation.reason << std::endl;
+    finishT16Scan(scan,options,options.mapsDirectory.empty()?t16MapsRoot/"group_maps":options.mapsDirectory);
+    if(options.t16Visibility && !options.saveGroupMaps && options.mapsDirectory.empty())
+        fs::remove_all(options.outputDirectory/".t16_cache");
     auto merged = options.multiviewFilter ? mergeVisibleGroups(scan,camera,options.outputDirectory,output,options) : mergeRegisteredGroups(scan);
     output.fusionInputPoints = merged.size();
     if (!merged.empty()) {
@@ -3104,7 +3299,8 @@ int runSingleFrame(const ProgramOptions& options) {
     std::cout << "Single-frame input: " << fs::absolute(groupPath).string() << "\n"
               << "Image size: " << calibration.width() << " x " << calibration.height()
               << "; depth range: " << options.singleDepthMinMM << " .. " << options.singleDepthMaxMM << " mm\n"
-              << "Depth-map postprocessing: disabled; optical-quality gate: disabled\n";
+              << "Depth-map postprocessing: disabled; optical-quality gate: "
+              << (options.patternFrames==16?"T16 calibration rules":"disabled") << '\n';
 
     ReconstructedGroup group = reconstructGroup(groupPath, calibration, camera,
         static_cast<float>(options.singleDepthMinMM), static_cast<float>(options.singleDepthMaxMM),
@@ -3165,7 +3361,8 @@ int runSingleFrame(const ProgramOptions& options) {
         << ", \"statisticalFilter\": " << (options.statisticalFilter ? "true" : "false")
         << ", \"statisticalNeighbors\": " << options.statisticalNeighbors
         << ", \"statisticalStdMultiplier\": " << options.statisticalStdMultiplier
-        << ", \"opticalQualityGate\": false},\n"
+        << ", \"opticalQualityGate\": " << (options.patternFrames==16?"true":"false")
+        << ", \"patternFrames\": " << options.patternFrames << "},\n"
         << "  \"elapsedSeconds\": "
         << std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count() << ",\n"
         << "  \"pointCloudFile\": " << jsonString(cloudFile.empty() ? std::string{} : fs::absolute(cloudFile).string())
@@ -3217,7 +3414,7 @@ int runPipeline(const ProgramOptions& options) {
     fs::create_directories(options.outputDirectory);
     const fs::path internalCacheRoot = options.outputDirectory / ".pipeline_cache";
     const bool depthMapsNeededForFusion = options.pipelineFullScan &&
-        (options.strictMultiviewFilter || options.trustedMultiviewFilter);
+        (options.strictMultiviewFilter || options.trustedMultiviewFilter || options.t16Visibility);
     const bool saveDepthMapsForPipeline = options.saveGroupMaps || depthMapsNeededForFusion;
     const fs::path pipelineMapsRoot = options.saveGroupMaps ? options.outputDirectory : internalCacheRoot;
     const fs::path pipelineCloudDirectory = options.saveGroupPointClouds ?
@@ -3285,13 +3482,14 @@ int runPipeline(const ProgramOptions& options) {
             << ", \"timeoutSec\": " << options.pipelineTimeoutSec << ", \"depthRangeMM\": ["
             << (options.singleFrame ? options.singleDepthMinMM : options.multiviewDepthMinMM) << ','
             << (options.singleFrame ? options.singleDepthMaxMM : options.multiviewDepthMaxMM) << "], \"opticalQuality\": "
-            << (!options.singleFrame && options.opticalQuality ? "true" : "false")
+            << (options.patternFrames==16 || (!options.singleFrame && options.opticalQuality) ? "true" : "false")
             << ", \"saveGroupImages\": " << (options.saveGroupImages ? "true" : "false")
             << ", \"saveGroupMaps\": " << (options.saveGroupMaps ? "true" : "false")
             << ", \"saveGroupPointClouds\": " << (options.saveGroupPointClouds ? "true" : "false")
             << ", \"groupImagesDirectory\": " << jsonString(options.saveGroupImages ?
                 fs::absolute(options.outputDirectory / "group_images").string() : "")
-            << ", \"depthPostprocess\": " << (!options.singleFrame ? "true" : "false")
+            << ", \"depthPostprocess\": " << (!options.singleFrame && options.patternFrames!=16 ? "true" : "false")
+            << ", \"patternFrames\": " << options.patternFrames
             << ", \"postprocessVoxelMM\": " << options.postprocessVoxelMM
             << ", \"statisticalFilter\": " << (options.statisticalFilter ? "true" : "false")
             << ", \"statisticalNeighbors\": " << options.statisticalNeighbors
@@ -3358,8 +3556,8 @@ int runPipeline(const ProgramOptions& options) {
                         std::lock_guard<std::mutex> lock(recordsMutex);
                         record.startSeconds=seconds(); transition(record,"Reconstructing");
                     }
-                    const auto before=capture_completion::snapshot(record.folder);
-                    if (before.empty() || (!options.pipelineExisting && !capture_completion::ready(record.folder,before)))
+                    const auto before=capture_completion::snapshot(record.folder, reconstructionFrames);
+                    if (before.empty() || (!options.pipelineExisting && !capture_completion::ready(record.folder,before, reconstructionFrames)))
                         throw std::runtime_error("Input completion manifest changed after enqueue.");
                     const auto name=record.folder.filename().string();
                     if (options.saveGroupImages) saveGroupImages(options.outputDirectory,name,record.folder);
@@ -3372,7 +3570,7 @@ int runPipeline(const ProgramOptions& options) {
                     auto group=reconstructGroup(record.folder,calibration,camera,static_cast<float>(minDepthMM),
                         static_cast<float>(maxDepthMM),validation,!options.singleFrame && options.opticalQuality,
                         quality,depthOptions,configuredPointCloudOptions(options));
-                    if (capture_completion::snapshot(record.folder)!=before)
+                    if (capture_completion::snapshot(record.folder, reconstructionFrames)!=before)
                         throw std::runtime_error("Input images changed during reconstruction; published groups must be immutable.");
                     if (group.points.empty()) throw std::runtime_error("Reconstruction produced no valid points.");
                     if (saveDepthMapsForPipeline) saveGroupMaps(pipelineMapsRoot,name,group);
@@ -3632,9 +3830,9 @@ int runPipeline(const ProgramOptions& options) {
         while (!workerFailed) {
             for (std::size_t i=0;i<records.size() && !workerFailed;++i) {
                 if (enqueued[i]) continue;
-                const auto current=capture_completion::snapshot(records[i].folder);
+                const auto current=capture_completion::snapshot(records[i].folder, reconstructionFrames);
                 const bool ready=!current.empty() && (options.pipelineExisting ? current==previous[i] :
-                    capture_completion::ready(records[i].folder,current));
+                    capture_completion::ready(records[i].folder,current, reconstructionFrames));
                 previous[i]=current;
                 if (!ready) continue;
                 {
@@ -3760,6 +3958,12 @@ int runPipeline(const ProgramOptions& options) {
 int main(int argc, char** argv) {
     try {
         const ProgramOptions options = parseArguments(argc, argv);
+        reconstructionFrames = options.patternFrames;
+        if(options.patternFrames==16) {
+            if(options.reconstructionBackend=="cuda") throw std::runtime_error("T16 currently uses the verified CPU backend.");
+            t16CancellationFile=options.cancellationFile;
+            t16Reconstruction=std::make_unique<t16::Reconstruction>(options.calibrationFile,options.cameraFile);
+        }
         reconstructionBackend = options.reconstructionBackend;
         reconstructionCache = options.reconstructionCache;
         reconstructionTimingDirectory = options.outputDirectory;

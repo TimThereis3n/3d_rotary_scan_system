@@ -17,6 +17,7 @@ GUI_BINARIES = (
 BACKENDS = {
     "reconstruction/ICP_reconstruction": "reconstruction_cpp",
     "static_scan/static_scan": "static_scan",
+    "t16_capture/capture_once": "PST16_CyclicGC/cpp",
     "rotary_scan/rotary_scan": "rotary_scan",
     "rotary_scan/online_scan": "rotary_scan",
 }

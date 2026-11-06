@@ -27,11 +27,13 @@ test -f "$cypress_library"
 test -f "$sysroot/opt/pylon/share/pylon/cmake/pylon-config.cmake"
 configure_and_build static_scan "$repo_root/applications/static_scan"
 configure_and_build rotary_scan "$repo_root/applications/rotary_scan"
+configure_and_build t16_capture "$repo_root/applications/PST16_CyclicGC/cpp"
 
 mkdir -p "$work_root/logs"
 for binary in "$work_root/build/static_scan/static_scan" \
     "$work_root/build/rotary_scan/rotary_scan" \
-    "$work_root/build/rotary_scan/online_scan"; do
+    "$work_root/build/rotary_scan/online_scan" \
+    "$work_root/build/t16_capture/capture_once"; do
     name="$(basename "$binary")"
     aarch64-linux-gnu-readelf -h "$binary" > "$work_root/logs/$name-elf.txt"
     grep -q 'Machine:.*AArch64' "$work_root/logs/$name-elf.txt"

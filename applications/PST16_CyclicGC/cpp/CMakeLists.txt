@@ -1,0 +1,30 @@
+cmake_minimum_required(VERSION 3.16)
+project(pst16_cyclic_capture LANGUAGES C CXX)
+
+if(MSVC)
+    add_compile_options(/utf-8)
+endif()
+get_filename_component(PROJECT_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../.." ABSOLUTE)
+set(BUILD_SAMPLE OFF CACHE BOOL "Build driver samples" FORCE)
+add_subdirectory("${PROJECT_ROOT}/drivers/DLP3010Ctrl" "${CMAKE_CURRENT_BINARY_DIR}/drivers/DLP3010Ctrl")
+add_subdirectory("${PROJECT_ROOT}/drivers/CAMERACtrl" "${CMAKE_CURRENT_BINARY_DIR}/drivers/CAMERACtrl")
+
+add_executable(capture_once capture_once.cpp)
+target_compile_features(capture_once PRIVATE cxx_std_17)
+target_link_libraries(capture_once PRIVATE dlp_core camera_core)
+if(MSVC)
+    target_compile_options(capture_once PRIVATE /W4 /permissive- /utf-8)
+endif()
+
+include("${PROJECT_ROOT}/cmake/RuntimeDeps.cmake")
+copy_camera_runtime_deps(capture_once)
+copy_dlp_runtime_deps(capture_once)
+
+include(CTest)
+if(BUILD_TESTING)
+    find_package(Python3 QUIET COMPONENTS Interpreter)
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME capture_cli COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/test_capture_cli.py" "$<TARGET_FILE:capture_once>")
+    endif()
+endif()

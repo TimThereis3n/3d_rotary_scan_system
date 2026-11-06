@@ -19,6 +19,7 @@ for binary in reconstruction_gui manual_alignment_test point_cloud_preview_test 
     dlp_read_timing_test \
     applications/reconstruction_cpp/build/ICP_reconstruction \
     applications/static_scan/build/static_scan \
+    applications/PST16_CyclicGC/cpp/build/capture_once \
     applications/rotary_scan/build/rotary_scan \
     applications/rotary_scan/build/online_scan; do
     path="$app_dir/$binary"

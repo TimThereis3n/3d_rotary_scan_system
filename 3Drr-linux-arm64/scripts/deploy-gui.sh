@@ -42,6 +42,7 @@ backend_paths=(
     "rotary_scan/rotary_scan"
     "rotary_scan/online_scan"
     "reconstruction/ICP_reconstruction"
+    "t16_capture/capture_once"
 )
 if ! "$gui_only"; then
     for relative in "${backend_paths[@]}"; do
@@ -76,12 +77,15 @@ mkdir -p "$app_dir/applications/reconstruction_gui" \
     "$app_dir/applications/reconstruction_cpp/build" \
     "$app_dir/applications/static_scan/build" \
     "$app_dir/applications/rotary_scan/build"
+mkdir -p "$app_dir/applications/PST16_CyclicGC/cpp/build"
 REMOTE
 if ! "$gui_only"; then
     rsync -a -- "$work_root/build/reconstruction/ICP_reconstruction" \
         "$target:$target_dir/applications/reconstruction_cpp/build/"
     rsync -a -- "$work_root/build/static_scan/static_scan" \
         "$target:$target_dir/applications/static_scan/build/"
+    rsync -a -- "$work_root/build/t16_capture/capture_once" \
+        "$target:$target_dir/applications/PST16_CyclicGC/cpp/build/"
     rsync -a -- "$work_root/build/rotary_scan/rotary_scan" \
         "$work_root/build/rotary_scan/online_scan" \
         "$target:$target_dir/applications/rotary_scan/build/"

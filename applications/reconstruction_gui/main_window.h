@@ -109,6 +109,7 @@ LedCurrentDialog* ledCurrentDialog_ = nullptr;
     QDoubleSpinBox* parameterFusionVoxelSpin_ = nullptr;
     QComboBox* parameterRegistrationModeCombo_ = nullptr;
     QCheckBox* parameterFusionStatisticalFilterCheck_ = nullptr;
+    QCheckBox* parameterT16VisibilityCheck_ = nullptr;
     QHash<QString, class QLabel*> parameterCurrentLabels_;
     QHash<QString, class QLabel*> parameterFeedbackLabels_;
     QHash<int, QString> groupPointCloudPaths_;

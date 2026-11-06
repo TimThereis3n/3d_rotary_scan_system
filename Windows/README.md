@@ -4,6 +4,8 @@
 及相机/投影仪 SDK 配置。共享源码仍在根目录 `applications/`、`drivers/`、`cmake/`。
 本目录不复制算法、不移动 SDK，也不改变已有 CMake 缓存和可执行程序路径。
 
+2026-11-06：Windows GUI已切换到**16像素周期、16帧T16**，默认新实测棋盘标定及配套连续映射。普通merged为默认结果，visibility筛选为参数页可选项，默认关闭；GUI运行不调用MATLAB。Jetson现也已同步相同T16功能，见[Jetson同步报告](../applications/reconstruction_cpp/reports/JETSON_T16_SYNC_20261106.md)。详见[集成与验证报告](../applications/reconstruction_cpp/reports/WINDOWS_T16_GUI_INTEGRATION_20261106.md)。
+
 从仓库根目录，在 PowerShell 中执行：
 
 ```powershell
@@ -25,7 +27,7 @@
 | GUI 源码及使用说明 | [applications/reconstruction_gui](../applications/reconstruction_gui/README.md) |
 | 重建及 MATLAB 对照 | [applications/reconstruction_cpp](../applications/reconstruction_cpp/README.md) |
 | 旋转采集/online_scan | [applications/rotary_scan](../applications/rotary_scan/README.md) |
-| 静态采集 | [applications/static_scan](../applications/static_scan/README.md) |
+| Windows T16单组采集 | `applications/PST16_CyclicGC/cpp/`；由GUI传入16帧及group_1命名参数 |
 | 依赖与部署 | [drivers](../drivers/README.md)、[cmake](../cmake/README.md) |
 
 构建后的 GUI 通常为 `applications/reconstruction_gui/build/Release/reconstruction_gui.exe`；

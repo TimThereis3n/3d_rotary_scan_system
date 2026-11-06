@@ -129,9 +129,11 @@ const char* const kDefaultPlatformPort = "/dev/ttyUSB1";
 #endif
 
 struct ScanConfig {
+    std::string patternSet = "legacy18"; // legacy18、t16-gc4、t16-gc5
+    std::string frameOrder = "grouped"; // T16五位码按5正码、5反码、4相移；append兼容旧烧录顺序
     /** @brief 当前采集模式。 */
     CaptureMode mode = kDefaultMode;
-    /** @brief 每组图像数量；自由运行可自定义，外触发固定为 18。 */
+    /** @brief 每组图像数量；自由运行可自定义，外触发由pattern-set确定。 */
     int framesPerGroup =
         (kDefaultMode == CaptureMode::Trigger) ? kExternalPatternFrames
                                                : kDefaultFreeRunFrames;
@@ -200,6 +202,43 @@ const std::vector<std::string> kPatternNames = {
     "GC1_inv.bmp", "GC2_inv.bmp", "GC3_inv.bmp", "GC4_inv.bmp",
     "GC5_inv.bmp", "GC6_inv.bmp", "PS1.bmp", "PS2.bmp", "PS3.bmp", "PS4.bmp"
 };
+
+std::vector<std::string> selectedPatternNames(const ScanConfig& config)
+{
+    if (config.patternSet == "legacy18") return kPatternNames;
+    std::vector<std::string> names{"Black.bmp", "White.bmp"};
+    for (int i=1;i<=4;++i) names.push_back("GC"+std::to_string(i)+".bmp");
+    if (config.patternSet=="t16-gc5" && config.frameOrder=="grouped") names.push_back("GC5.bmp");
+    for (int i=1;i<=4;++i) names.push_back("GC"+std::to_string(i)+"_inv.bmp");
+    if (config.patternSet=="t16-gc5" && config.frameOrder=="grouped") names.push_back("GC5_inv.bmp");
+    for (int i=1;i<=4;++i) names.push_back("PS"+std::to_string(i)+".bmp");
+    if (config.patternSet == "t16-gc5" && config.frameOrder=="append") {
+        names.push_back("GC5.bmp"); names.push_back("GC5_inv.bmp");
+    }
+    return names;
+}
+
+void publishT16Group(const std::filesystem::path& folder,const ScanConfig& config)
+{
+    const auto names=selectedPatternNames(config);
+    const int bits=config.patternSet=="t16-gc5" ? 5 : 4;
+    std::ofstream ready(folder/"capture.ready.tmp");
+    ready << "pst16_cyclic_gc" << bits << "_capture_v1\n";
+    for (const auto& name:names) {
+        const auto file=folder/name;
+        if (!std::filesystem::is_regular_file(file) || std::filesystem::file_size(file)==0)
+            throw std::runtime_error("Incomplete T16 capture: "+file.string());
+        ready << name << ' ' << std::filesystem::file_size(file) << '\n';
+    }
+    std::ofstream info(folder/"capture_info.txt");
+    info << "format=pst16_cyclic_gc" << bits << "\nframes=" << names.size()
+         << "\nperiod=16\ngray_bits=" << bits << "\nexposure_us=" << config.exposureUs
+         << "\nframe_order=" << config.frameOrder
+         << "\nled_ma=" << config.ledMa << '\n';
+    info.close(); ready.close();
+    if (!info || !ready) throw std::runtime_error("Cannot publish T16 capture metadata.");
+    std::filesystem::rename(folder/"capture.ready.tmp",folder/"capture.ready");
+}
 
 std::string imageName(int index)
 {
@@ -276,7 +315,9 @@ void printHelp()
         << "rotary_scan - rotary structured-light acquisition\n\n"
         << "Usage:\n  rotary_scan [options]\n\n"
         << "  --mode trigger|free       External-trigger patterns or free-run camera\n"
-         << "  --frames N                Images per group (free: any N; trigger: 18)\n"
+        << "  --pattern-set NAME        legacy18 (default), t16-gc4 (14), t16-gc5 (16)\n"
+        << "  --frame-order NAME        grouped (default) or append for T16 16 frames\n"
+         << "  --frames N                Images per group (trigger: selected 18/14/16 patterns)\n"
         << "  --groups N                Number of groups (new sweep requires 24)\n"
         << "  --pan-speed S             Signed PAN speed (-127..127, default 75)\n"
         << "  --pan-ms MS               PAN run time per step (default 400)\n"
@@ -311,7 +352,15 @@ bool parseArgs(int argc, char* argv[], ScanConfig& config)
 
         std::string value;
         int parsed = 0;
-        if (parseOptionValue(argc, argv, i, "--mode", value)) {
+        if (parseOptionValue(argc, argv, i, "--frame-order", value)) {
+            if (value!="grouped" && value!="append") { std::cerr << "[Args] invalid --frame-order.\n"; return false; }
+            config.frameOrder=value;
+        } else if (parseOptionValue(argc, argv, i, "--pattern-set", value)) {
+            if (value!="legacy18" && value!="t16-gc4" && value!="t16-gc5") {
+                std::cerr << "[Args] invalid --pattern-set.\n"; return false;
+            }
+            config.patternSet=value;
+        } else if (parseOptionValue(argc, argv, i, "--mode", value)) {
             if (value == "trigger") config.mode = CaptureMode::Trigger;
             else if (value == "free") config.mode = CaptureMode::FreeRun;
             else { std::cerr << "[Args] --mode must be trigger or free.\n"; return false; }
@@ -372,8 +421,12 @@ bool parseArgs(int argc, char* argv[], ScanConfig& config)
         }
     }
 
+    const int triggerFrames=static_cast<int>(selectedPatternNames(config).size());
     if (!framesSpecified) config.framesPerGroup = config.mode == CaptureMode::Trigger
-        ? kExternalPatternFrames : kDefaultFreeRunFrames;
+        ? triggerFrames : kDefaultFreeRunFrames;
+    if (config.patternSet!="legacy18" && config.mode!=CaptureMode::Trigger) {
+        std::cerr << "[Args] T16 pattern sets require trigger mode.\n"; return false;
+    }
     if (config.groupCount != 24) {
         std::cerr << "[Args] the multi-tilt sweep requires exactly 24 groups.\n";
         return false;
@@ -389,8 +442,8 @@ bool parseArgs(int argc, char* argv[], ScanConfig& config)
         std::cerr << "[Args] invalid frames, settle, pan speed/time, or return steps.\n";
         return false;
     }
-    if (config.mode == CaptureMode::Trigger && config.framesPerGroup != kExternalPatternFrames) {
-        std::cerr << "[Args] external-trigger mode requires --frames 18 for the current DLP pattern table.\n";
+    if (config.mode == CaptureMode::Trigger && config.framesPerGroup != triggerFrames) {
+        std::cerr << "[Args] frame count differs from the selected DLP pattern set.\n";
         return false;
     }
     for (const int mechanicalDeg : {kTiltHomeMechanicalDeg - config.tiltOffsetDeg,
@@ -478,6 +531,8 @@ bool writeParameterRecord(const ScanConfig& config)
     std::ofstream out(config.outputRoot + "/capture_parameters.txt", std::ios::trunc);
     if (!out) return false;
     out << "scan_layout=8 azimuth positions x 3 tilt views = 24 groups\n"
+        << "pattern_set=" << config.patternSet << "\nframes_per_group=" << config.framesPerGroup << '\n'
+        << "frame_order=" << config.frameOrder << '\n'
         << "tilt_sequence=90,105,75;75,90,105;105,90,75;"
            "75,90,105;105,90,75;75,90,105;105,90,75;75,90,105\n"
         << "current_pan_speed=" << config.panSpeed << "\n"
@@ -663,6 +718,10 @@ int main(int argc, char* argv[]) try
                   << " ms, forward commands=1, speed=" << config.returnForwardPanSpeed
                   << ", duration=" << config.returnForwardPanWaitMs << " ms\n";
     }
+    if (config.patternSet!="legacy18") {
+        const auto names=selectedPatternNames(config);
+        for (size_t i=0;i<names.size();++i) std::cout << "[Pattern] " << i+1 << ' ' << names[i] << '\n';
+    }
     if (config.dryRun) return 0;
 
     // Do not mix this 24-view layout with an earlier acquisition.
@@ -728,7 +787,11 @@ int main(int argc, char* argv[]) try
         cameraParams.height = kCaptureHeight;
         cameraParams.imagesPerBatch = static_cast<size_t>(config.framesPerGroup);
         cameraParams.triggerSource = config.triggerSource;
-        cameraParams.imageNameFn = imageName;
+        if (config.patternSet=="legacy18") cameraParams.imageNameFn = imageName;
+        else {
+            const auto names=selectedPatternNames(config);
+            cameraParams.imageNameFn = [names](int index) { return names.at(static_cast<size_t>(index)); };
+        }
 
         cameraReady = camera->init(cameraParams);
         if (!cameraReady) {
@@ -830,7 +893,8 @@ int main(int argc, char* argv[]) try
         }
         try {
             if (!config.demo && config.mode == CaptureMode::Trigger) {
-                capture_completion::publish(folder);
+                if (config.patternSet=="legacy18") capture_completion::publish(folder);
+                else publishT16Group(folder,config);
                 std::cout << "[Group " << group << "] published capture.ready\n";
             }
         } catch (const std::exception& error) {

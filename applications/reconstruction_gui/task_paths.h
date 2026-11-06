@@ -40,7 +40,9 @@ struct SingleCaptureStorage {
 
 inline QStringList requiredCaptureImageNames() {
     QStringList names;
-    for (const auto& name : capture_completion::patternNames())
+    for (const auto& name : capture_completion::patternNames(
+        16
+        ))
         names.push_back(QString::fromStdString(name));
     return names;
 }
@@ -57,6 +59,8 @@ inline QStringList missingCaptureImages(const QString& directoryPath) {
 }
 
 inline bool containsCompleteCapture(const QString& directoryPath) {
+    if(QFileInfo::exists(QDir(directoryPath).filePath(QStringLiteral("GC6.bmp"))) ||
+       QFileInfo::exists(QDir(directoryPath).filePath(QStringLiteral("GC6_inv.bmp")))) return false;
     return missingCaptureImages(directoryPath).isEmpty();
 }
 
@@ -66,7 +70,7 @@ inline SingleGroupInput resolveSingleGroupInput(const QString& path) {
         throw std::runtime_error("所选重建输入目录不存在。");
 
     // The capture folder may have any name. What identifies a single-view
-    // dataset is the complete set of 18 files consumed by the decoder.
+    // dataset is the complete set of files consumed by the platform decoder.
     if (containsCompleteCapture(info.absoluteFilePath()))
         return {info.absolutePath(), info.fileName()};
 
@@ -93,12 +97,11 @@ inline SingleGroupInput resolveSingleGroupInput(const QString& path) {
     }
     if (candidates.size() > 1)
         throw std::runtime_error(
-            "所选目录下有多个包含完整18张结构光图像的文件夹，请直接选择要重建的那个文件夹。");
+            "所选目录下有多个包含完整16帧T16图像的文件夹，请直接选择要重建的那个文件夹。");
 
     throw std::runtime_error(
-        "未找到完整的单视角图像组。所选文件夹中必须包含规定的18张非空BMP图像："
-        "black.bmp、white.bmp、GC1.bmp–GC6.bmp、GC1_inv.bmp–GC6_inv.bmp、PS1.bmp–PS4.bmp。"
-        "请直接选择这18张图片所在的文件夹。");
+        "未找到完整的16帧T16图像组。必须包含Black.bmp、White.bmp、GC1.bmp至GC5.bmp、"
+        "GC1_inv.bmp至GC5_inv.bmp和PS1.bmp至PS4.bmp。旧T40图像不能使用新标定重建。");
 }
 
 } // namespace gui_task_paths

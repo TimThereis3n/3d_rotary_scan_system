@@ -190,6 +190,8 @@ int wmain(int argc,wchar_t** argv) try {
     fs::path cancelFile;
     std::wstring port=L"COM3";
     std::wstring registrationMode;
+    std::wstring patternSet=L"legacy18";
+    bool t16Visibility=false,noMultiviewFilter=false;
     double finalFusionVoxelMM=0.2;
     double exposureUs=80000.0,ledMa=305.0,icpVoxelMM=1.0,minOverlap=0.65,maxRmse=0.50;
     double singleDepthMinMM=200.0,singleDepthMaxMM=500.0,multiviewDepthMinMM=300.0,multiviewDepthMaxMM=500.0;
@@ -225,6 +227,12 @@ int wmain(int argc,wchar_t** argv) try {
         else if (arg==L"--groups") groups=number(value(),1,999);
         else if (arg==L"--replay-delay-ms") delay=number(value(),0,60000);
         else if (arg==L"--reconstruction-exe") reconstruct=value();
+        else if (arg==L"--pattern-set") {
+            patternSet=value();
+            if(patternSet!=L"legacy18" && patternSet!=L"t16-gc5") throw std::runtime_error("Invalid Windows pattern set.");
+        }
+        else if (arg==L"--t16-visibility") t16Visibility=true;
+        else if (arg==L"--no-multiview-filter") noMultiviewFilter=true;
         else if (arg==L"--calibration") calibration=value();
         else if (arg==L"--camera") camera=value();
         else if (arg==L"--registration-mode") {
@@ -246,7 +254,7 @@ int wmain(int argc,wchar_t** argv) try {
         else if (arg==L"--single-depth-max-mm") singleDepthMaxMM=real(value(),1.0,2000.0);
         else if (arg==L"--multiview-depth-min-mm") multiviewDepthMinMM=real(value(),1.0,2000.0);
         else if (arg==L"--multiview-depth-max-mm") multiviewDepthMaxMM=real(value(),1.0,2000.0);
-        else if (arg==L"--postprocess-voxel-mm") postprocessVoxelMM=real(value(),0.01,10.0);
+        else if (arg==L"--postprocess-voxel-mm") postprocessVoxelMM=real(value(),0.0,10.0);
         else if (arg==L"--statistical-neighbors") statisticalNeighbors=number(value(),1,256);
         else if (arg==L"--statistical-std-multiplier") statisticalStdMultiplier=real(value(),0.1,10.0);
         else if (arg==L"--no-statistical-filter") statisticalFilter=false;
@@ -265,6 +273,8 @@ int wmain(int argc,wchar_t** argv) try {
         else if (arg==L"--replay-fail-after") failAfter=number(value(),1,999);
         else throw std::runtime_error("Unknown online_scan option.");
     }
+    const int frames=patternSet==L"t16-gc5"?16:18;
+    if(t16Visibility && frames!=16) throw std::runtime_error("--t16-visibility requires t16-gc5.");
     if (singleDepthMinMM>=singleDepthMaxMM || multiviewDepthMinMM>=multiviewDepthMaxMM)
         throw std::runtime_error("Depth minimum must be lower than maximum for each scan mode.");
     images=fs::absolute(images).lexically_normal(); output=fs::absolute(output).lexically_normal();
@@ -282,9 +292,9 @@ int wmain(int argc,wchar_t** argv) try {
             fs::create_directories(folder);
             // The replay writes complete files before publishing exactly the same
             // manifest as rotary_scan; no original image or result is modified.
-            for (const auto& name:capture_completion::patternNames())
+            for (const auto& name:capture_completion::patternNames(frames))
                 fs::copy_file(replay/groupName(id)/name,folder/name);
-            capture_completion::publish(folder);
+            capture_completion::publish(folder,frames);
             std::cout << "[Replay] published " << groupName(id) << std::endl;
             if (failAfter==id) return 23;
             if (id<groups) std::this_thread::sleep_for(std::chrono::milliseconds(delay));
@@ -297,7 +307,7 @@ int wmain(int argc,wchar_t** argv) try {
         if (inside(images,replay) || inside(replay,images) || inside(output,replay) || inside(replay,output))
             throw std::runtime_error("Replay source must be separate from new input/output directories.");
         for (int id=1;id<=groups;++id)
-            if (capture_completion::snapshot(replay/groupName(id)).empty())
+            if (capture_completion::snapshot(replay/groupName(id),frames).empty())
                 throw std::runtime_error("Replay source has incomplete group "+groupName(id));
     }
     if (inside(images,output) || inside(output,images)) throw std::runtime_error("Image and result directories must be separate.");
@@ -330,6 +340,7 @@ int wmain(int argc,wchar_t** argv) try {
             << ", statisticalStdMultiplier=" << statisticalStdMultiplier
             << ", finalStatisticalFilter=" << finalStatisticalFilter << '\n';
         std::wcout << L"[Online] Capture settings: port=" << port << L", exposureUs=" << exposureUs
+            << L", patternSet=" << patternSet << L", frames=" << frames
             << L", triggerSource=" << triggerSource << L", ledMA=" << ledMa
             << L", tiltOffset=" << tiltOffset << L", panSpeed=" << panSpeed << L", panMs=" << panMs
             << L"\n[Online] Calibration: " << calibration << L"\n[Online] Camera: " << camera << '\n';
@@ -346,6 +357,9 @@ int wmain(int argc,wchar_t** argv) try {
         // plausible nearby frames; stopping at the first accepted one can
         // lock in a poor transform and carry the error through the scan.
         L"--reference-policy",L"exhaustive"};
+    consumerArgs.push_back(L"--pattern-set");consumerArgs.push_back(patternSet);
+    if(noMultiviewFilter || frames==16)consumerArgs.push_back(L"--no-multiview-filter");
+    if(t16Visibility)consumerArgs.push_back(L"--t16-visibility");
     consumerArgs.push_back(saveGroupImages?L"--save-group-images":L"--no-save-group-images");
     consumerArgs.push_back(saveGroupMaps?L"--save-group-maps":L"--no-save-group-maps");
     consumerArgs.push_back(saveGroupPointClouds?L"--save-group-pointclouds":L"--no-save-group-pointclouds");
@@ -398,7 +412,8 @@ int wmain(int argc,wchar_t** argv) try {
     fs::path producerExecutable;
     if (replay.empty()) {
         producerExecutable=rotary;
-        args={L"--mode",L"trigger",L"--groups",L"24",L"--frames",L"18",
+        args={L"--mode",L"trigger",L"--groups",L"24",L"--frames",std::to_wstring(frames),
+              L"--pattern-set",patternSet,L"--frame-order",L"grouped",
               L"--pan-speed",std::to_wstring(panSpeed),L"--pan-ms",std::to_wstring(panMs),
               L"--tilt-offset",std::to_wstring(tiltOffset),L"--exposure-us",std::to_wstring(exposureUs),
               L"--trigger-source",triggerSource,L"--led-ma",std::to_wstring(ledMa),L"--port",port,
@@ -410,7 +425,7 @@ int wmain(int argc,wchar_t** argv) try {
     } else {
         producerExecutable=self;
         args={L"--replay-producer",L"--replay-input",replay.wstring(),L"--input",images.wstring(),
-            L"--groups",std::to_wstring(groups),L"--replay-delay-ms",std::to_wstring(delay)};
+            L"--groups",std::to_wstring(groups),L"--replay-delay-ms",std::to_wstring(delay),L"--pattern-set",patternSet};
         if (failAfter) { args.push_back(L"--replay-fail-after"); args.push_back(std::to_wstring(failAfter)); }
     }
     std::cout << "[Online] Calibration ready; starting " << (replay.empty()?"hardware capture":"offline replay") << '.' << std::endl;

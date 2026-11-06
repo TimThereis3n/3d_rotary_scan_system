@@ -76,6 +76,10 @@ compile_commands.json
 !/applications/reconstruction_cpp/cuda_phase.cu
 !/applications/reconstruction_cpp/CUDA_ACCELERATION.md
 !/applications/reconstruction_cpp/SCAN_QUALITY.md
+!/applications/reconstruction_cpp/reports/WINDOWS_T16_GUI_INTEGRATION_20261106.md
+!/applications/reconstruction_cpp/reports/JETSON_T16_SYNC_20261106.md
+!/applications/PST16_CyclicGC/matlab/README_多视角.md
+!/applications/几何精度报告.md
 !/applications/**/CMakeLists.txt
 !/drivers/*/CMakeLists.txt
 !/drivers/*/Sample/*.cpp

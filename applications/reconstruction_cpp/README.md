@@ -1,5 +1,11 @@
 # C++ reconstruction and rotary scan fusion
 
+## Windows/Jetson GUI默认T16（2026-11-06）
+
+Windows与Jetson GUI均已接入16像素周期、16帧版本，使用新实测棋盘标定及配套`native_runtime.yml`，重建运行时不调用MATLAB。新模式显式使用`--pattern-set t16-gc5`，不能与旧T40图像、标定或质量筛选开关混用。默认普通merged，`--t16-visibility`可额外导出无颜色三类融合结果。新模块共享Windows/Linux实现；T16当前使用CPU，Jetson原T40 CUDA实现仍保留。
+
+GUI已为单组、离线多组和Windows在线任务传递完整配置；继续使用GUI即可。下面未指定`--pattern-set`的命令行示例仍属于保留的旧T40独立CLI，不能拿它代替新版GUI默认流程。具体参数、一次性运行配置导出和全部验证见[Windows T16集成报告](reports/WINDOWS_T16_GUI_INTEGRATION_20261106.md)。
+
 ## 一次启动采集、重建与拼接（Windows）
 
 在项目根目录运行：

@@ -344,6 +344,10 @@ Validation validateIcpCandidate(const Points& source, const Points& target,
     return validateWithSearch(source, target, nullptr, transform, quality);
 }
 
+std::vector<double> nearestSquaredDistances(const Points& queries,const Points& reference) {
+    return ExactSearch(reference).query(queries).squaredDistances;
+}
+
 RegistrationResult markerFreeIcp(const Points& source, const Points& target, const RegistrationOptions& options) {
     const Eigen::Vector3d axis = normalizedAxis(options.axis);
     if (options.direction != 1 && options.direction != -1) throw std::runtime_error("rotationDirection must be +1 or -1.");

@@ -41,7 +41,7 @@ int main(int argc, char* argv[]) {
         QCoreApplication app(argc, argv);
         QTemporaryDir temp;
         check(temp.isValid(), "temporary capture directory");
-        check(gui_task_paths::requiredCaptureImageNames().size() == 18, "18 required patterns");
+        check(gui_task_paths::requiredCaptureImageNames().size() == 16, "16 required T16 patterns");
         const auto result = temp.filePath(QStringLiteral("selected_output"));
         QString transientPath;
         {
@@ -74,9 +74,10 @@ int main(int argc, char* argv[]) {
         expectResolved(inputs.path(), named);
         check(gui_task_paths::missingCaptureImages(named).isEmpty(), "complete capture");
 
-        const auto white = QDir(named).filePath(QStringLiteral("white.bmp"));
+        const auto whiteName=gui_task_paths::requiredCaptureImageNames().at(1);
+        const auto white = QDir(named).filePath(whiteName);
         check(QFile::remove(white), "remove fixture image");
-        check(gui_task_paths::missingCaptureImages(named) == QStringList{QStringLiteral("white.bmp")},
+        check(gui_task_paths::missingCaptureImages(named) == QStringList{whiteName},
               "report the missing image");
         expectRejected(named);
         QFile empty(white);
@@ -87,6 +88,10 @@ int main(int argc, char* argv[]) {
         expectRejected(named);
         check(QDir().rmdir(white), "remove fixture directory");
         writeCompleteCapture(named);
+        { QFile legacy(QDir(named).filePath(QStringLiteral("GC6.bmp")));
+          check(legacy.open(QIODevice::WriteOnly) && legacy.write("legacy")>0,"legacy marker fixture"); }
+        expectRejected(named);
+        check(QFile::remove(QDir(named).filePath(QStringLiteral("GC6.bmp"))),"remove legacy marker");
 
         const auto second = inputs.filePath(QStringLiteral("other/group_001"));
         writeCompleteCapture(second);

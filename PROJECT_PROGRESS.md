@@ -1,8 +1,320 @@
 # 项目进度与交接记录
 
-更新日期：2026-10-31
+更新日期：2026-11-06
 
 项目：结构光三维重建与旋转扫描系统
+
+## 2026-11-06 当前状态：Jetson的T16同步与验证完成，整理Git同步
+
+用户明确要求“Jetson已开机，将目前Windows进程同步Jetson，同步完将更新内容合并Git仓库”。本轮已授权该部署及相关Git提交/推送，取代此前本任务的Git禁令；仅提交已核验的T16及平台同步代码/说明，不上传SDK、照片、点云、标定二进制或编译产物。
+
+Jetson局域网192.168.1.107、Tailscale100.66.244.122均连通；使用与历史地址192.168.1.106相同的已保存SSH主机密钥验证身份。未改系统网络或关闭主机校验。旧运行文件及界面设置备份在板端`~/3drr-arm64-validation/t16_20261106/backup_before_deploy/`。
+
+已将T16原生模块和GUI默认设置扩展至Linux，Windows使用bcrypt、Linux使用OpenSSL校验同一标定SHA256。Linux在线启动器已接通16帧完成标记、采集计划、T16重建和可选visibility。跨平台首尾检查复用既有double精确近邻实现，规避Linux FLANN头文件冲突，不更改ICP求解和位姿累积。ARM64 GUI/采集/在线交叉构建成功，板端原生构建启用原有T40 CUDA，T16保持Windows已验证的CPU算法。
+
+新GUI、16帧采集、在线启动器、原生后端及配套新标定/运行模型已部署至既有`~/3drr-arm64-validation/gui/`；私有Qt/Pylon/Cypress运行库未替换。板端4项后端CTest（含CUDA）与8项GUI/数据测试通过；单组采集CLI8项和24姿态14/16/18帧纯dry-run通过。真实X11/OpenGL点云预览通过，新版GUI已在当前桌面启动，未连接相机、投影或运动。Windows同步回归GUI10/10、后端3/3、capture CLI1/1通过，部署脚本主机回归6/6及bash语法通过。
+
+实际照片回放group_001～004完成4/4配准与可选visibility、首尾3/3通过；另重建group_013。5组全部深度、XYZ、有效掩膜及直接证据与Windows逐值完全一致，最大差0。4组跨平台全局位姿最大差6.22975449e-10，位姿参考链通过；fusion逐点分类一致，最终merged同为166071点、XYZ最大差3.814697265625e-6mm，supported82800点、最大差4.76837158203125e-7mm。最终输出受浮点舍入影响，不声称全部文件逐字节相同。本轮Jetson没有重新解码全部24组，也没有实机精度或采集验证。
+
+部署SHA256、数值/融合对照、构建测试和回退记录在`applications/reconstruction_gui/build/jetson_t16_sync_20261106/`；说明`applications/reconstruction_cpp/reports/JETSON_T16_SYNC_20261106.md`。当前Git个人分支`codex/platform-entries-and-scan-diagnostics`，远程为本项目GitHub，fetch后与远端无分叉。本条随经验证的T16同步源码提交；提交及推送结果由任务结束消息报告，不推送main/master，不自动合并PR。无关未跟踪诊断、只读本地显示辅助、标定/照片/点云/SDK/编译产物不纳入提交。
+
+## 2026-11-06 当前状态：Windows GUI的T16集成完成，等待实机验证
+
+用户已确认“T14”为口误，要求刚查看的T16版本替换Windows GUI旧T40全部采集/重建入口；Jetson暂不改动。用户认为普通merged最完整，visibility虽减少少量异常却造成缺失，因此保留为可选功能，默认关闭。
+
+已完成原生C++ T16移植和Windows GUI接线：单组采集、单组重建、单视角采集重建、24组旋转采集、演示、已有多视角重建与360°并行采集重建全部使用16帧grouped配置。GUI运行不依赖MATLAB或Python；MATLAB只用于一次性导出配套运行参数和数值参考。新模块仅WIN32构建，Jetson默认值、旧解码/CUDA、启动器及部署未改动。
+
+Windows GUI默认新实测标定`PST16_CyclicGC/matlab/depth_results/calibration_measured_20261105/depth_calibration_t16_cyclic.mat`和其`continuous_mapping/native_runtime.yml`。原相机内参不变，连续模型仍s9/q1，运行时校验标定SHA256。旧T40设置迁移并持久保存非空新路径，空历史路径会恢复；原图留存/临时原图清理及原有粗配准导出规则保留。默认曝光60000μs、LED390mA、局部体素0、统计滤波关闭、ICP体素0.75mm、最终体素0.2mm。普通merged默认；额外visibility输出均为无RGB版本。
+
+验证根目录`applications/reconstruction_gui/build/t16_integration_20261105/`。24组新原生pipeline的全部深度、XYZ、点序、有效掩膜及直接测量证据与MATLAB完全一致；24个全局位姿相同，469560点merged文件逐字节一致。三类fusion分类与XYZ全部一致（支持420314、未知58793、冲突8002），首尾9/9通过。438份源输入哈希不变，有意重建的ICP EXE不计为不变输入。见`native_pipeline24/matlab_equivalence.json`及`fusion_equivalence.json`。
+
+真实Windows online_scan离线回放4组，完成16帧发布/队列/增量ICP，4/4成功、3/3首尾检查；关闭导出时无原图/maps/局部点云副本，内部cache清理。生产者首组后以23失败的检查通过：保留完成组、不发布最终merged。错误运行参数、错位相移、旧T40图组和重建中取消全部拒绝。GUI回归覆盖所有任务参数、可选fusion、旧设置迁移及失败存储行为。
+
+最终Windows Release编译完成，GUI CTest10/10、后端3/3、采集CLI1/1通过。空路径迁移修复及CLI拒绝混用旧质量开关均完成复测；最终EXE额外回放2组成功，报告明确16帧、光学门限启用、旧深度后处理关闭，未手动传旧过滤开关也默认普通merged。Qt弹窗来自此前检查误用offscreen（部署只有windows插件），正常Windows模式已再次启动/退出成功，Qt DLL/插件与原6.5.3一致；不需要重装。现有快捷方式指向新版`applications/reconstruction_gui/build/Release/reconstruction_gui.exe`。报告`applications/reconstruction_cpp/reports/WINDOWS_T16_GUI_INTEGRATION_20261106.md`记录实际边界。
+
+清理已完成：回放测试的80张照片副本先与源文件SHA256核对，再连同可再生测试数组清理，共6533853160字节（约6.085GiB）。清单为验证根目录`cleanup_completed.json`；保留原图/旧结果、最终有效PLY、JSON/CSV/日志、任务前备份，以及`native_pipeline24/group_maps/`全部24组复算深度和直接证据。首次自动审批误将保留目录识别为删除范围而拒绝，未执行删除；只读核对清单不含保留目录或其父目录后，限定范围的清理已通过并完成。
+
+主要新增`t16_reconstruction.cpp/.h`、`verify_t16_reconstruction.py`、`export_t16_runtime.m`；修改GUI主窗口/路径校验/回归、ICP接入点、Windows在线启动器、capture_once的可选GUI命名、完成标记辅助函数和Windows构建入口；文档与HANDOFF已更新。最终源码/二进制指纹、差异审查记录保存在验证根目录。
+
+尚未用新GUI实际连接相机、投影仪或运动平台采集；没有硬件验证或绝对精度新结论。未操作Git，无提交或推送，继续遵守用户既有禁令。Windows集成与本地验证全部完成，停止于此，等待实验室实机反馈；不继续Jetson或其他试验。
+
+## 2026-11-05 补充：支持类点云已导出无颜色版本
+
+用户观察：普通merged完整度和细节最好，supported尚可但空洞较多；T16相比T40明显减少夸张异常点，merged局部仍有异常。用户要求先查看无颜色supported，本轮仅完成此导出，不调整融合门限或重建算法。
+
+文件：`applications/PST16_CyclicGC/matlab/results/multiview16_measured_20261105/fusion/fusion_supported_no_color.ply`。从同目录`fusion_supported.ply`移除RGB属性，保留全部420314点；全部XYZ字节及点序与源文件一致，源文件完整字节不变。核验记录`no_color_export_verification.json`，结果README同步更新。没有重新采集、配准、融合或编译，没有Git操作及新提交/推送。等待用户观察后通知下一步。
+
+## 2026-11-05 当前状态：David16的24组新标定多视角处理完成，等待下一步
+
+用户指定`applications/PST16_CyclicGC/image_saved/rotary_objects/david16_trial_order_fixed`，要求该多视角也用新的标定结果处理。本轮仅离线重建/配准/融合，不采集、不投影、不运动，不修改原图/旧结果/默认标定路径，不操作Git。
+
+输入已核对24组、16帧、grouped顺序、8方位×3俯仰；该目录照片为修正命名后的硬链接，共享原david16_trial数据，禁止覆盖。384张BMP及48份组级元数据、采集计划/事件/说明、新标定/模型与现有ICP程序共439份输入哈希记录在新输出根目录input_manifest.json。
+
+输出：`applications/PST16_CyclicGC/matlab/results/multiview16_measured_20261105/`。入口`matlab/build/depth_validation/run_measured_david16.m`，调用现有`run_t16_multiview`的reconstruct模式，显式传入`depth_results/calibration_measured_20261105/depth_calibration_t16_cyclic.mat`及配套`continuous_mapping/continuous_model_s9_q1.mat`。
+
+沿用此前完整16帧流程：全部相位恢复、exhaustive候选、0.75mm ICP体素、0.65最小重叠、0.5mm最大配准RMSE、首尾方位检查、1mm容差/至少2个不同方位支持的visibility融合、0.2mm输出体素；不另做加权表面实验，不放宽阈值。`multiview_once.m`仅补充向C++传递实际calibrationFile用于报告元数据；本模式读已重建局部PLY，不在C++重复应用深度标定。
+
+日志：`matlab/results/multiview16_measured_20261105.log`与输出目录run.log。MATLAB成功完成24组重建、24/24配准、9/9首尾方位检查及visibility融合。没有恢复组或未解决组，没有放宽阈值。全局位姿优化尝试后未通过原验收，保留原配准位姿，最终改变量为0，没有强行优化或新增闭环优化器。
+
+| 指标 | 旧16帧标定结果 | 新实测标定结果 |
+|---|---:|---:|
+| 接受配对RMSE中位数/最大值(mm) | 0.155635 / 0.226622 | 0.151587 / 0.207513 |
+| 最小配对重叠率 | 0.784054 | 0.786235 |
+| 首尾9对RMSE范围(mm) | 0.313425～0.368558 | 0.226935～0.273542 |
+| 普通合并输出点数 | 543458 | 469560 |
+| 支持类融合输出点数 | 474645 | 420314 |
+| 未验证/冲突输出点数 | 71879 / 23465 | 58793 / 8002 |
+
+建议先查看新输出`fusion/fusion_supported.ply`；普通合并为`registration/rotary_icp_merged.ply`，全部24组新局部点云在`local_clouds/`。旧基准为`results/multiview16_20261104_185807_299/`的普通配准及visibility融合，不与另外的加权表面实验混用。新旧首尾一致性改善，但David无外部真值，不以配准RMSE代替绝对精度。正侧面预览已检查，仍可见少量背景散点，未自动裁切或人工剔除。
+
+Python独立核对24/24组：PLY点数与有限坐标、旋转正交/矩阵方向/参考链累积、像素与深度对应、直接证据有效性、融合分类互斥完整性及CSV计数、最终点云均通过。每组抽查5000点的像素回投最大误差0.000076677px，位姿累积最大误差5.685e-14；全部439份源输入SHA256不变。记录`verification.json`、`new_old_summary.json`、`input_manifest.json`。本轮只运行已有Release引擎，未改C++或重新编译，没有硬件验证。
+
+成功后保存24份`reconstruction_stats.mat`，清理24份可再生`reconstruction_results.mat`，共194174473字节（约185.18MiB），清单`cleanup.json`。保留全部24份`continuous_mapping.mat`（深度+直接测量证据）、局部PLY、位姿及融合资料供复算。入口`run_measured_david16.m`和核验脚本`summarize_measured_david16.py`保留在`matlab/build/depth_validation/`。
+
+新输出README、结果目录索引及多视角README已更新，默认标定路径未切换，原图与旧结果保留。本轮未执行Git操作，无新提交/推送；继续遵守用户既有Git禁令。用户指定重跑已完成，等待下一步，不继续无关试验。
+
+## 2026-11-05 上阶段完成：全部19组新标定精度检测与清理
+
+已按用户纠正“所有组都做新的精度检测啊”完成：球7、平面板6、立方体6全部使用新实测棋盘标定与配套模型，全部19组重新做全ROI几何拟合。不是只展示旧数据，也不是只保留新标定最好的几组。报告、清理和本进度已完成；停止继续重建/试验/默认路径切换，等用户明确通知下一步。
+
+### 当前正式结果
+
+新结果根目录：`applications/PST16_CyclicGC/matlab/results/geometry_accuracy_measured_20261105/`。每组为`<类型>/<组名>/cloud_continuous.ply`。ball1/4/6已核实相同新标定/相同参数的完整PLY复用，其余16组新重建；19组均重新拟合，前次共有像素3组统计没有代替本次全ROI结果。
+
+新标定：`matlab/depth_results/calibration_measured_20261105/depth_calibration_t16_cyclic.mat`；模型为同目录`continuous_mapping/continuous_model_s9_q1.mat`（相对PST16_CyclicGC）。仍为实测横向250/13mm、纵向19.25mm，原内参不变。原图、解码/恢复门限、固定ROI、拟合规则不变，额外平滑/纯插值预览关闭，没有按标准件结果调模型。
+
+`applications/几何精度报告.md`第9节现已替换为全部19组新标定结果，含全部18个立方体面、19组点数和全组汇总；第10节列出全部19组新旧逐组对照。旧19组CSV/MAT/PLY与完整旧章节保留于`geometry_accuracy_20261104/`，原第1～8节历史字节前缀哈希不变。
+
+| 指标 | 新标定完整组集 |
+|---|---:|
+| 球体平均直径 | 37.973599mm |
+| 球体平均有符号/绝对直径误差 | -0.126401 / 0.126401mm |
+| 球体最大绝对直径误差 | 0.182607mm |
+| 球体平均球面RMSE | 0.041635mm |
+| 平面板平均/最大RMSE | 0.254159 / 0.262488mm |
+| 立方体18面平均RMSE | 0.073687mm |
+| 立方体每组最大正交误差均值/总体最大 | 0.328959° / 0.351492° |
+
+球6/7在本次拟合中低于0.0381mm参考限，其余5组未达到；没有声称全部组或整机全范围1/1000。球1/2/3、4/5、6/7同姿态重复统计已完整列入，不把跨姿态标准差当固定姿态重复性。
+
+### 实际执行与验证
+
+入口`matlab/build/depth_validation/reconstruct_measured_standard_objects.m`，日志`matlab/results/reconstruct_measured_standards_20261105.log`。`analyze_standard_objects.m`增加可选结果根目录/标定参数，保留旧默认兼容；`verify_standard_objects.py`增加目录参数；`write_measured_standard_report.py`从已验证CSV生成完整报告，算法规则未改。
+
+MATLAB全部19组/18面分析成功；Python独立读RGB PLY按拟合掩膜复算点数、RMSE、分位数、峰谷值、球径误差和法向夹角，19/19组、18/18面通过，绝对数值容差1e-8。三类新原图叠加总览已检查。326份源输入（304张原图、19份采集记录及标定/模型/ROI）SHA256不变；新19份/旧19份点云哈希不变；3份复用新点云与来源逐字节一致。结果与检查JSON均在新根目录。
+
+### 清理与下一步边界
+
+16组新重建的32份大型可再生MAT由批处理逐组删除，完成报告后再检查剩余0份，清理记录为新根目录cleanup.json。原图、旧/新有效标定、共享相位缓存、所有有效PLY/CSV/掩膜及诊断保留。上阶段已清理的17份重复相位缓存与465.734MiB清单继续保存在maintenance_20261105，不重复计算为本轮释放量。
+
+目录索引`matlab/results/README.md`、新结果README及新标定README已更新。默认重建/多视角仍指向旧标定，没有自动切换；24组多视角与硬件未在本轮重验。未执行C++编译或Git操作，无新提交/推送。当前授权工作全部完成，等用户通知，不再自动研究或补跑。
+
+## 2026-11-05 历史整理：此前仅恢复旧19组展示（已由上节新检测替代）
+
+用户最新要求：“精度报告取消展示最好的几个结果，把所有组都展示。写完精度报告把文件目录清理一下，更新项目进度文件。等我通知下一步工作。”本轮已完成这些整理工作，停止继续试验/重建/标定切换，等待用户明确通知。下方历史章节中的后续建议均不是自动执行授权。
+
+### 精度报告当前口径
+
+- `applications/几何精度报告.md`第9节取消最优三组展示，完整列出旧19mm标定下球7、板6、立方体6共19组，按原编号排列；立方体18面完整残差表、全部19组点数和全组汇总均恢复。
+- 球1/2/3、4/5、6/7的同姿态重复分组及组内统计已写入，跨姿态统计不当作固定姿态重复性。
+- 第10节完整展示已有的新实测标定ball1/4/6三姿态对照；这三组是在试验前选定的姿态代表，不按精度挑选。明确说明其余球、所有板/立方体尚未使用新标定重建，不虚构缺失数据。
+- 原第1～8节历史内容保留，旧标定完整19组CSV/MAT/geometry_summary.json保持不变；`geometry_accuracy_20261104/geometry_accuracy_report_section.md`同步为第9节完整组集版。
+
+### 本轮清理
+
+报告写完后完成清理，释放488357937字节，约465.734MiB。清单与数值审计在`applications/PST16_CyclicGC/matlab/results/maintenance_20261105/`。
+
+- 逐数组确认17份早期相位缓存与当前保留的`depth_results/calibration_20261103_170820_289/phase_cache/`完全一致，删除重复缓存；MAT头时间不同，未仅用文件哈希断言数组相等。
+- 移除清空后的`depth_results/calibration_20261103_164500_550/`（仅失败尝试的重复缓存，没有有效标定MAT）。保留`calibration_20261103_164536_847/`有效深度MAT、质量CSV/图，并添加保留缓存的复用说明。
+- 清除Python/字体生成缓存、两个空临时目录、两个空日志以及可由核验脚本自动生成的block_reference_runner.m副本。
+- 原图、旧/新有效标定、当前共享相位缓存、所有有效PLY/CSV/掩膜、配准融合与验证结果保留。没有改动算法或再次运行重建。
+
+### 目录与使用状态
+
+新增`matlab/results/README.md`作为目录索引。完整标准件结果：`results/geometry_accuracy_20261104/`；新实测标定三姿态结果：`results/measured_calibration_validation_20261105/`；映射对照：`results/ball_mapping_comparison_20261105/`；棋盘审计：`results/board_pose_audit_20261105/`。
+
+新标定在`depth_results/calibration_measured_20261105/`，应与其中的`continuous_mapping/continuous_model_s9_q1.mat`配对使用。默认主重建/多视角仍指向原标定，没有自动切换。本轮停止于文档整理与清理完成，不继续补跑其余组或24组流程。
+
+实际检查：报告7/6/6组及18面/19组点数表完整、CSV汇总一致；17份相位缓存MATLAB数值相等检查通过；清理后对有效文件及哈希再核对。本轮没有C++编译、硬件验证或Git操作，无新提交/推送；继续遵守用户既有Git禁令。
+
+## 2026-11-05 最新进度：实测棋盘重标定与球体三姿态验证完成
+
+用户整板实测：横向13格250mm，纵向10格192.5mm。已使用横向19.2307692308mm、纵向19.25mm重标定；保持原相机内参/畸变和相位解码配置。未按球径调尺度或调模型阶数，没有Git操作。
+
+修改`applications/PST16_CyclicGC/matlab/depth_phase_calibration.m`：默认格距改为实测横纵值、支持受限calibrationRequest参数/相同参数缓存复用、统一角点去畸变与畸变重投影，并固定内参优化R/t。新增`checkerboard_world_t16.m`与`refine_t16_board_pose.m`。按本批纸横向近图像水平的条件，处理Z4～Z7的局部角点坐标转置，避免横纵格距贴错轴。合成已知姿态/不同格距/90°编号转置/变换方向与原深度回归已通过。
+
+新标定：`applications/PST16_CyclicGC/matlab/depth_results/calibration_measured_20261105/depth_calibration_t16_cyclic.mat`；配套新模型同目录`continuous_mapping/continuous_model_s9_q1.mat`。有效深度表5705234像素（46.4293%）；9组重投影误差1.670～3.755px。模型仍s9/q1、350277棋盘样本训练，旧模型仅提供整数相位循环标签，球体未参与拟合。9组留一平面精确逆解深度RMSE组均值0.325686mm（参考来自棋盘位姿，不是外部真值）。
+
+用户确认球1/2/3同姿态，4/5同姿态，6/7同姿态；取1/4/6代表三种，在两标定共有的直接测量像素与共同MAD内点上配对验证：
+
+| 组 | 共有点数 | 旧直径误差(mm) | 新直径(mm) | 新直径误差(mm) | 旧/新球面RMSE(mm) |
+|---|---:|---:|---:|---:|---|
+| ball1 | 323550 | -1.220207 | 37.918131 | -0.181869 | 0.049829 / 0.044479 |
+| ball4 | 314062 | -0.919448 | 37.972926 | -0.127074 | 0.037404 / 0.038634 |
+| ball6 | 303519 | -0.892971 | 38.062802 | -0.037198 | 0.039532 / 0.039972 |
+
+三组绝对直径误差均明显降低，表面RMSE整体仍约0.04mm；ball4/6有小幅RMSE上升，不能称所有指标均改善。按0.0381mm参考限仅ball6的本次拟合误差低于限值，ball1/4未达到，不能宣称全工作范围1/1000。
+
+完整结果/说明：`matlab/results/measured_calibration_validation_20261105/README.md`，六条旧/新拟合CSV/JSON、两个verification.json、输入与输出哈希均在同目录。每组`cloud_continuous.ply`为新标定完整点云；`cloud_old_common.ply`/`cloud_new_common.ply`为本次相同像素的旧/新球体点云。63份既有原图/旧PLY/旧标定/旧模型/相位缓存/相机内参SHA256均未改变。
+
+执行脚本位于`matlab/build/depth_validation/`：`test_t16_board_pose.m`、`recalibrate_measured_t16.m`、`fit_measured_continuous_t16.m`、`validate_measured_t16_balls.m`、`verify_measured_t16_calibration.m`及`verify_measured_t16_balls.py`。MATLAB重标定、新模型、三组球重建成功，数值与像素复核通过（1e-8），9组R正交/平面方向及内参不变检查通过。从原相位干净重算1025～1152行的16行分块参考，与128行主表10个变量逐元素完全一致。
+
+最初小分块全表较慢，停止的临时HDF5表不可读，没有用它当有效结果；独立重算参考后通过分块检查。旧模型整数幂次的读入类型问题已修正，后续模型与球验证成功。中断表和参考表、球体大型中间数组均已清理（cleanup.json），原有效标定与相位缓存保留。日志在results下`recalibrate_measured_20261105.log`、`measured_model_and_balls_20261105.log`和`measured_calibration_checks_20261105.log`；前两份含已处理问题，最终状态见两个verification.json和检查日志。
+
+当前默认重建/多视角仍指向旧标定，本轮通过请求参数覆盖使用新标定，没有自动切换未重验流程。正式精度报告第9节的最优三组数值未替换，仅增加新标定验证链接与版本说明；其他球组、平面板、立方体及24组多视角尚未用新标定重验。未运行硬件或C++构建；遵守Git禁令，未检查/提交/推送/合并。
+
+## 2026-11-05 最新进度：打印棋盘与T16位姿审计，尚未改动正式标定
+
+用户补充：镜头光圈/焦距完全未变；自打印棋盘标注20mm、此前实测约19mm；用双面胶贴较平板。用户不在实验室，目前不能复测横向连续10格/纵向8格长度。不能据此假定格距精确、打印各向一致或纸面无起伏，也不能直接认定打印板是根因。
+
+只读MATLAB检查：现有T16标定保存的squareSizeMM确为19；其内参与原`reconstruction_matlab/cameraParams.mat`完全一致（IntrinsicMatrix差值0）；原相机标定平均重投影误差0.538029245px、15张图、3000×4096，原WorldPoints格距15mm（不能自动用于当前19mm棋盘）。
+
+已发现具体软件问题：本机MATLAB的extrinsics要求去畸变角点，当前`PST16_CyclicGC/matlab/depth_phase_calibration.m:277`却直接传入原图角点；第280行worldToImage默认不加畸变却与原图角点比较。审计复现9组原R/t和原误差后，统一坐标口径再做独立诊断。旧记录2.48～10.02px不能直接当成口径正确的原图重投影误差；原位姿加畸变后为7.10～14.15px。
+
+使用现有9张18.bmp，不删角点：正确去畸变后初始位姿误差2.08～10.08px；固定原内参与19mm格距、仅非线性优化R/t后误差1.75～3.94px；更宽松自由单应性仍有1.64～3.29px、留出1.87～3.00px。9/9优化正常收敛。残差仍可能包含纸面/打印变形、角点定位或相机畸变模型误差，尚不能唯一归因。优化位姿光轴平面深度相对原值变化-4.29～+0.85mm，但未验证三维真值或球径改善。
+
+报告/结果：`applications/PST16_CyclicGC/matlab/results/board_pose_audit_20261105/README.md`、两个CSV/MAT及source_overview.png。新增诊断脚本：`matlab/build/depth_validation/audit_t16_board_poses.m`、`inspect_t16_board_geometry.m`（相对PST16_CyclicGC）。现有MATLAB运行与CSV完整性/收敛检查通过。没有修改正式标定入口或既有标定文件、没有重建新深度模型、没有运行硬件/C++编译/Git。本轮是审计结果，不是精度修复验收。
+
+后续：在独立新标定中修正角点与重投影的畸变坐标口径，再用ball1/4/6检验尺寸；精确棋盘尺度与横纵比例待用户回实验室后多格测量，不擅自把19改20或用球径反推尺度。原正式精度报告保持各类最优3组。
+
+## 2026-11-05 最新进度：球体三姿态映射对照完成
+
+用户确认ball1/2/3为同姿态重复、ball4/5为第二姿态、ball6/7为第三姿态，并授权“先试试方法1”。已取ball1、ball4、ball6分别代表三种姿态，对比原逐像素映射和当前连续映射。
+
+每组只解码/重建一次、同时生成两种映射；使用同一相位/标定/相机模型及原椭圆ROI。比较仅限两种映射共有的直接相位测量像素，排除恢复新增点；各自4σ MAD内点取交集再重新拟合，最终两侧像素和顺序完全相同。
+
+| 代表组 | 共有点数 | 原映射直径/误差/RMSE(mm) | 连续映射直径/误差/RMSE(mm) |
+|---|---:|---|---|
+| ball1（对应姿态1/2/3） | 317161 | 36.286033 / -1.813967 / 0.076098 | 36.879446 / -1.220554 / 0.049858 |
+| ball4（对应姿态4/5） | 313441 | 36.789304 / -1.310696 / 0.068441 | 37.180941 / -0.919059 / 0.037304 |
+| ball6（对应姿态6/7） | 302931 | 36.980286 / -1.119714 / 0.075673 | 37.206514 / -0.893486 / 0.039465 |
+
+结论：三种姿态的连续映射均同时改善球径绝对误差和球面RMSE，但仍存在直径负偏差。尺寸偏小在原映射中已经存在，本次不支持退回原映射解决尺寸问题。后续应优先核查共有的标定深度参照、相机几何和相位系统偏差；现有棋盘位姿2.48～10.02像素重投影误差值得优先检查。尚未据此确定根因，也没有执行重新标定或额外试验。
+
+输出：`applications/PST16_CyclicGC/matlab/results/ball_mapping_comparison_20261105/`；完整说明为该目录`README.md`，CSV/JSON记录六条拟合。每组`cloud.ply`/`cloud_continuous.ply`为完整点云；`cloud_pixelwise_common.ply`/`cloud_continuous_common.ply`为本次同像素配对的球体点云，适合公平观察对比。日志位于上级`ball_mapping_comparison_20261105.log`。
+
+新增脚本：`matlab/build/depth_validation/compare_ball_depth_mappings.m`和`verify_ball_mapping_comparison.py`（相对PST16_CyclicGC）。MATLAB运行成功；Python独立复核三对像素/顺序及六份点云的球径误差、RMSE和分位数通过，容差1e-8；新生成连续映射完整PLY与原结果三份均SHA256一致；53份原图/已有PLY/标定/模型输入哈希未改变。新目录中大型可再生MAT中间文件已清理，剩余0份。正式精度报告仍保留此前各类最优三组，本轮没有修改其数值或默认重建流程。未运行硬件或C++编译，按既有Git禁令未执行Git检查、提交或推送。
+
+## 2026-11-05 最新进度：精度报告各类保留最优3组
+
+按用户要求，第9节已从完整19组检测结果中为球、平面板、立方体各保留3组；原第1～8节历史报告不变。筛选及汇总直接使用已验证CSV，未重新拟合。
+
+- 球按绝对直径误差升序：ball6、ball7、ball4。平均直径37.198355mm，平均误差-0.901645mm，最大绝对误差0.919247mm，平均球面RMSE 0.038957mm。
+- 板按平面RMSE升序：board5、board6、board1。平均RMSE 0.315677mm，最大0.317624mm。
+- 立方体按每组最大正交误差升序：cube2、cube1、cube4。三面一致性与正交性使用同一组选取；9面平均RMSE 0.083052mm，最大正交误差均值0.959164°、入选最大1.077295°。
+
+`applications/几何精度报告.md`与结果目录内的`geometry_accuracy_report_section.md`已同步为入选版，选取规则及全部入选汇总均已标注。完整19组PLY、CSV、MAT和原`geometry_summary.json`保留；JSON仍为19组总体统计，不应与入选9组汇总混用。点云根目录仍为`applications/PST16_CyclicGC/matlab/results/geometry_accuracy_20261104/`，各组文件为`<类型>/<组名>/cloud_continuous.ply`。
+
+检查已通过：各结果表仅含正确入选的3组，点数表仅含9组，汇总从完整精度CSV重新计算，原第1～8节内容保持不变，9份入选PLY路径均存在。本轮仅文档调整，未编译或运行硬件；沿用Git禁令，未执行Git检查、提交或推送。下方为此前完整19组分析记录。
+
+## 2026-11-05 最新进度：19组PST16标准件精度检测完成
+
+用户已明确恢复任务：“开始分析现有19组点云并追加精度报告”。此前2026-11-04的精度检测暂停已解除；本轮已完成检测与报告追加，没有继续修改重建或配准算法。
+
+- 已完成：19/19组本体分割与几何检测（板6、球7、立方体6），立方体18/18个面完成拟合。
+- 输入沿用`applications/PST16_CyclicGC/matlab/results/geometry_accuracy_20261104/`下的19份`cloud_continuous.ply`，没有重新重建、补点、平滑或运行多视角加权融合。
+- 分割按逐组White.bmp固定ROI：板/立方体为内缩多边形，球为内缩椭圆；排除球夹具、立方体支架及背景。球径和三面角度没有约束到标称值。已检查全部19组原图叠加；cube5/6的窄侧面ROI经检查修正后完成最终复算。
+- 拟合沿用原报告参数与旧MATLAB辅助函数：球代数初值＋Tukey＋4σ MAD；板SVD＋max(4σ,0.5mm)；立方体最多25万点、800次RANSAC、0.6mm阈值顺序提取三面再鲁棒SVD。球/板模型确定性采样上限50万点，残差统计用过滤后全部本体点。
+- `applications/几何精度报告.md`已在原第1～8节后追加第9节“PST16：16帧19组标准件检测（2026-11-05追加）”；原报告7549字节内容逐字节保留。
+
+本批主要结果：
+
+| 指标 | 结果 |
+|---|---:|
+| 球体平均拟合直径 | 37.059292 mm |
+| 球体相对38.1mm的平均有符号误差 | -1.040708 mm |
+| 球体最大绝对直径误差 | 1.221719 mm |
+| 球体平均拟合RMSE | 0.043341 mm |
+| 平面板平均/最大RMSE | 0.333552 / 0.369097 mm |
+| 立方体18面平均/最大RMSE | 0.080367 / 0.137569 mm |
+| 立方体每组最大正交误差的均值/总体最大值 | 1.125659° / 1.399355° |
+
+球体7组均未达到直径1/1000参考限0.0381mm。低球面拟合RMSE不代表尺寸准确；直径偏小的具体原因未在本轮确定。cube5/6第三面约1万采样内点，不能以其低RMSE代表完整表面精度。旧报告为不同批次/工况，不能直接据数值比较断言算法改善或退化。原采集元数据中球/立方体13组均有alignment_warning=1，本轮保留记录，未重新采集或独立验收投影同步。
+
+分析入口：`applications/PST16_CyclicGC/matlab/build/depth_validation/analyze_standard_objects.m`。
+独立复核：同目录`verify_standard_objects.py`。
+结果均在上述输入根目录，包括四份逐组/逐面CSV、`geometry_summary.json`、`geometry_analysis_results.mat`、`analysis_audit.csv`、`analysis_roi.json`、`analysis_camera.json`、`capture_metadata.json`、三类`*_analysis_overview.png`及`analysis_diagnostics/`掩膜/三面标签/原图叠加。
+
+验证：现有MATLAB完整分析最终运行成功（`analysis_20261105.log`）。Python/NumPy独立读取RGB PLY并按拟合掩膜复算点数、残差分位数/RMSE/峰谷值、球径误差及法向夹角，19组与18个面全部通过，绝对容差1e-8，记录在`analysis_verification.json`。19份输入PLY的SHA256均未改变，原报告前缀哈希未改变。该验证不等于标准件真值或硬件精度验收。本轮未编译C++，未操作硬件。
+
+本轮仅新增分析/复核脚本及统计资料、追加精度报告、更新本进度。原照片、点云与有效标定均保留，没有生成重复点云或大型重建中间数组。沿用此前明确的Git禁令，没有Git检查、提交、推送或合并；需用户明确下令才操作Git。本项检测任务已完成，没有遗留的待运行拟合或待追加报告。
+
+## 2026-11-04 最新交接：PST16标准件精度检测（用户要求暂停）
+
+**当前状态：暂停。用户原话“停嗷，先不做了，更新一下progess，我让另一个会话交接一下”。本轮仅更新交接，不继续精度检测。**
+
+检查停止状态时，已启动的19组MATLAB批量重建已经全部自然完成；按命令行匹配`reconstruct_standard_objects`检查，没有残留的本任务MATLAB进程。不能把界面中断等同于此前批处理被终止。
+
+### 本轮有效约束（优先于下方旧历史）
+
+- 用户禁止任何Git操作，只有其明确下令提交/推送/合并时才做；本轮没有执行Git操作。下方历史章节中的Git检查/自动提交步骤不是当前授权。
+- 用户要求“不要做多余的事，少一点防御性的措施”。直接完成需要的处理，不擅自增加试验或审批流程。
+- 用户要求跑完清理磁盘；保留原始照片、有效标定和当前有效结果，减少重复中间文件。
+- 不要在未获用户恢复指令前自动继续本节暂停的精度检测。
+
+### 最新任务与已完成状态
+
+用户要求对`applications/PST16_CyclicGC/image_saved/static_objects`里的board、ball、cube全部原图重建并检测，**把结果追加到`applications/几何精度报告.md`，按该文档的规则检测**。
+
+数据实际为19组，全部16帧、`gray_bits=5`、`frame_order=grouped`、4096×3000、曝光60000us：
+
+- `board/board1/group0`～`board6/group0`，6组，LED 400mA。
+- `ball/ball1/group0`～`ball7/group0`，7组，LED 390mA。
+- `cube/cube1/group0`～`cube6/group0`，6组；cube1/2为390mA，cube3～6为500mA。
+
+**已完成：19/19组当前16帧单视角重建；未完成：标准件分割、几何拟合、精度统计、报告追加。**
+
+结果根目录：`applications/PST16_CyclicGC/matlab/results/geometry_accuracy_20261104/`。
+各组路径例如`board/board1/cloud_continuous.ply`、`ball/ball1/cloud_continuous.ply`、`cube/cube1/cloud_continuous.ply`。
+已核对19份非空PLY、19份`reconstruction_stats.mat`存在；每组还有有效/恢复掩膜PNG。
+重建后已清除各组可再生成的大型`reconstruction_results.mat`、`continuous_mapping.mat`，结果目录内这两种中间文件剩余0份。
+
+批处理脚本：`applications/PST16_CyclicGC/matlab/build/depth_validation/reconstruct_standard_objects.m`。
+完整日志：同目录`reconstruct_standard_objects.log`，末尾为`[Standards] All 19 groups reconstructed`。
+脚本复用`reconstruct_t16_group`和`reconstruct_once`，16帧、连续映射及既有相位恢复；关闭额外表面平滑、纯插值预览和重复原始PLY导出。没有使用下面的多视角加权表面融合实验。
+批处理对已有`cloud_continuous.ply`会复用；目前无需重新跑重建，直接分析现有点云即可。
+
+**`applications/几何精度报告.md`尚未改动，最后修改时间仍为2026-10-14，大小7549字节。不要宣称已经追加检测结果。**
+
+### 恢复后应继续的工作
+
+1. 读取上述19组PLY，按对象提取待测本体；原图球旁有夹具、立方体下有支架，不能把夹具/背景当作标准件拟合。平面板基本覆盖画面。缩略图参考`applications/PST16_CyclicGC/matlab/build/depth_validation/standard_objects_overview.png`。具体分割尚未实现，不要把设想当成完成结果。
+2. 按现有报告规则：球标称直径38.1mm，代数初值＋Tukey迭代，4σ MAD过滤再拟合；平面SVD＋`max(4σ,0.5mm)`过滤；立方体最多25万点、800次RANSAC、0.6mm阈值顺序取三个面、再鲁棒SVD，计算三对法向夹角和正交误差。球/板确定性采样上限50万点。
+3. 可参考旧程序：`applications/reconstruction_matlab/reconstruction_results/static_results/ball/analyze_ball_precision.m`、`board/analyze_board_planarity.m`、`cube/analyze_cube_geometry.m`。它们的旧PLY读取器只按XYZ连续读取，**不能直接读本次带RGB的PLY**；应使用MATLAB `pcread`或已支持XYZ/RGB的Python读取器，保留原拟合规则。
+4. 保存逐组CSV/统计结果，并在`applications/几何精度报告.md`末尾新增本次T16、16帧19组章节，保留原报告内容；标明当前单视角连续映射及恢复流程，不把拟合离散度等同于绝对尺寸误差。
+
+本轮尚未写新的精度分析程序，也未启动上述旧分析程序。没有给这19组做14帧子集对照，不要额外扩大任务。
+
+### results清理已完成
+
+已按用户要求清理`applications/PST16_CyclicGC/matlab/results`里的54个旧解相位、旧重建和试验目录，释放约**4.008GiB**。
+删除清单：`applications/PST16_CyclicGC/matlab/results/cleanup_20261104.json`。
+原图`image_saved`、标定`depth_results`、当前14/16帧拼接及加权实验、最新单视角对照均保留。
+旧试验脚本中部分硬编码历史输出路径已随清理失效；它们不影响当前重建入口，不要为清理任务重新生成旧试验。
+保留的单视角基准包括`recon_20261104_150529_872`、`181339_410`、`183425_591`、`183449_964`（完整目录名均带`recon_20261104_`前缀）。
+
+### 此前已完成的14/16帧扫描结果，交接时保留
+
+- 16帧曾因实际烧录顺序与旧采集命名顺序不同而失败。当前标准顺序为Black、White、GC1～GC5、GC1_inv～GC5_inv、PS1～PS4；采集默认`--frame-order grouped`，旧末尾追加顺序可显式用`append`。
+- 已拍错名的16帧数据通过硬链接校正：单视角`static_objects/david16_trial/group0_order_fixed`，24组`rotary_objects/david16_trial_order_fixed`。链接共享原数据，重拍应使用新目录，避免覆盖链接源文件。
+- 单视角修正输出：`matlab/results/recon_20261104_183425_591/cloud_continuous.ply`，559834点；同组14种图案子集为`recon_20261104_183449_964`，553334点。
+- 14帧24组重建缓存：`matlab/results/multiview14_20261104_185807_299`；最终配准/融合在`matlab/results/stitch14_20261104_185807_299`。
+- 16帧24组完整结果：`matlab/results/multiview16_20261104_185807_299`。
+- 两套均24/24配准、首尾9/9检查通过。普通合并点数14/16分别578054/543458；跨方位验证融合`fusion/fusion_supported.ply`分别473061/474645点；未知/冲突点另存。
+- 选中配准RMSE中位数14/16为0.1590/0.1556mm；不是标准件绝对精度。报告为`matlab/results/stitch_comparison_20261104_185807_299.md`及JSON。
+- C++ `applications/reconstruction_cpp/ICP_reconstruction.cpp`已修复MATLAB带RGB PLY的读取，以及关闭大型诊断时仍保存融合所需位姿。Windows Release编译、配准/失败恢复测试通过，真实24组流程已运行成功。
+- 当前MATLAB多视角入口`multiview_once.m`/`run_t16_multiview.m`，参数在顶层；主重建`reconstruct_once.m`/`decode_t16_cyclic.m`，使用`depth_results/calibration_20261103_170820_289/depth_calibration_t16_cyclic.mat`和`depth_results/continuous_mapping/continuous_model_s9_q1.mat`。
+
+### 脸颊接缝的新融合实验（只对16帧做过，非默认流程）
+
+实验目录：`matlab/results/multiview16_20261104_185807_299/surface_weighted`。
+优先对照`cloud_surface_weighted_dense.ply`（与原验证融合相同474645点）；另有0.2mm体素紧凑版`cloud_surface_weighted.ply`（218353点），不能把点数减少直接当作质量提高。
+入口：`matlab/build/depth_validation/weighted_surface_fusion.py`，辅助模拟检查、留出检查、同尺度预览脚本也在同目录。参数在顶部及Options，尚未接入MATLAB默认入口/GUI。
+方法保持原位姿，以相移质量、观察角、法线一致性及不同PAN方位加权，只沿法线调整；每步0.15mm、总位移0.4mm，至少两个方位支持，单方位/缺测冻结，相反法线薄面分离。
+模拟平面、球面、薄面、缺测及相机数值投影往返检查通过。真实位移中位数0.065mm。脸颊9个留出视角P90间隙均下降，九组P90中位数0.22554→0.16653mm；鼻部、嘴部部分中位数变差，不能声称全面提高精度。留出候选点仍来自旧融合，亦非标准件真值验证。
+细节见该实验目录README.md、validation.json、surface_summary.json、cheek_same_scale_comparison.png。
+
+所有新照片/点云/报告及源码修改均保留本地，未进行Git检查、提交、推送或合并。
 
 ## 2026-10-31 Jetson GUI 同步与提交合并
 

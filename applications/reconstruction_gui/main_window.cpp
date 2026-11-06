@@ -207,8 +207,11 @@ ui_->setupUi(this);
     ui_->retainCaptureImagesCheck->setToolTip(QStringLiteral(
         "仅控制单视角采集与重建中新拍摄的原图。勾选后保存在所选输出目录的 group_images/group_1；"
         "不勾选则在任务结束后清理临时原图。已有图片重建只读取输入原图，不复制。"));
-    setDefaultPath(ui_->cameraCalibrationEdit, root, QStringLiteral("applications/reconstruction_cpp/camera_calibration.yml"));
-    setDefaultPath(ui_->calibrationEdit, root, QStringLiteral("applications/reconstruction_matlab/depth_results/depth_calibration.mat"));
+    setDefaultPath(ui_->cameraCalibrationEdit, root, QStringLiteral("applications/PST16_CyclicGC/matlab/depth_results/calibration_measured_20261105/continuous_mapping/native_runtime.yml"));
+    setDefaultPath(ui_->calibrationEdit, root, QStringLiteral("applications/PST16_CyclicGC/matlab/depth_results/calibration_measured_20261105/depth_calibration_t16_cyclic.mat"));
+    ui_->calibrationGroup->setTitle(QStringLiteral("T16 标定（16像素周期，16帧）"));
+    ui_->cameraCalibrationLabel->setText(QStringLiteral("相机与连续映射"));
+    ui_->cameraCalibrationEdit->setToolTip(QStringLiteral("与深度标定配套导出的T16运行参数；程序会核对标定文件SHA256，拒绝混用。"));
     setDefaultPath(ui_->captureGroupOutputEdit, root, QStringLiteral("applications/image_saved/gui_single_group"));
     setDefaultPath(ui_->rebuildGroupInputEdit, root, QStringLiteral("applications/image_saved/group_1"));
     setDefaultPath(ui_->rebuildGroupOutputEdit, root, QStringLiteral("applications/reconstruction_cpp/results/current/single_group"));
@@ -564,6 +567,26 @@ void MainWindow::buildParameterPage() {
     sections->addWidget(icpSection, 2, 0, 1, 2);
     connect(icpWriteButton, &QPushButton::clicked, this, &MainWindow::applyIcpParameters);
 
+    parameterSingleExposureSpin_->setValue(60000);
+    parameterMultiExposureSpin_->setValue(60000);
+    parameterLedCurrentSpin_->setValue(390);
+    parameterPointVoxelSpin_->setMinimum(0);
+    parameterPointVoxelSpin_->setValue(0);
+    parameterStatisticalFilterCheck_->setChecked(false);
+    parameterIcpVoxelSpin_->setValue(0.75);
+    // Update the defaults displayed beside the controls, not only their values.
+    for(auto* label:content->findChildren<QLabel*>()) {
+        const auto text=label->text();
+        if(text.startsWith(QStringLiteral("80000 μs"))) label->setText(QStringLiteral("60000 μs（1..1,000,000）"));
+        else if(text.startsWith(QStringLiteral("305 mA（"))) label->setText(QStringLiteral("390 mA（305..2500）"));
+        else if(text==QStringLiteral("0.2 mm（0.01..10）")) label->setText(QStringLiteral("0 mm（关闭降采样；0..10）"));
+        else if(text==QStringLiteral("1.0 mm（0.01..10）")) label->setText(QStringLiteral("0.75 mm（0.01..10）"));
+    }
+    reconstructionGrid->itemAtPosition(8,1)->widget()->setProperty("text",QStringLiteral("默认：关闭"));
+    parameterT16VisibilityCheck_=new QCheckBox(QStringLiteral("额外导出多视角一致性筛选点云"),content);
+    parameterT16VisibilityCheck_->setObjectName(QStringLiteral("parameterT16VisibilityCheck"));
+    parameterT16VisibilityCheck_->setToolTip(QStringLiteral("默认关闭。保留普通merged结果，额外生成supported/未验证/冲突点云；筛选可能产生缺失。"));
+    icpGrid->addWidget(parameterT16VisibilityCheck_,10,0,1,5);
     scroll->setWidget(content);
     pageLayout->addWidget(scroll);
     ui_->mainPages->addTab(parameterPage_, QStringLiteral("参数配置"));
@@ -874,6 +897,7 @@ const QString tiltOffset = QString::number(parameterArmTiltOffsetSpin_->value())
         // Existing images stay at their source; retained live capture is already in output.
         result << QStringLiteral("--no-save-group-images");
         appendReconstructionOptions(result, true);
+        result << QStringLiteral("--pattern-set") << QStringLiteral("t16-gc5");
         return result;
     };
     const auto appendCaptureOptions = [&](QStringList& result, bool singleView) {
@@ -882,6 +906,11 @@ const QString tiltOffset = QString::number(parameterArmTiltOffsetSpin_->value())
                                                    parameterMultiExposureSpin_->value())
                << QStringLiteral("--trigger-source") << triggerSource
                << QStringLiteral("--led-ma") << ledCurrent;
+        if(singleView) result << QStringLiteral("--gray-bits") << QStringLiteral("5")
+            << QStringLiteral("--gui-group-names") << QStringLiteral("--start-index") << QStringLiteral("1")
+            << QStringLiteral("--no-wait");
+        else result << QStringLiteral("--pattern-set") << QStringLiteral("t16-gc5");
+        result << QStringLiteral("--frame-order") << QStringLiteral("grouped");
     };
     const auto appendMultiviewExportOptions = [&](QStringList& result) {
         result << (ui_->saveOriginalImagesCheck->isChecked() ? QStringLiteral("--save-group-images") : QStringLiteral("--no-save-group-images"))
@@ -892,6 +921,8 @@ const QString tiltOffset = QString::number(parameterArmTiltOffsetSpin_->value())
             result << QStringLiteral("--no-registration-diagnostics");
     };
     const auto appendFusionOptions = [&](QStringList& result) {
+        result << QStringLiteral("--pattern-set") << QStringLiteral("t16-gc5") << QStringLiteral("--no-multiview-filter");
+        if(parameterT16VisibilityCheck_->isChecked()) result << QStringLiteral("--t16-visibility");
         result << QStringLiteral("--icp-voxel-mm")
                << QString::number(parameterIcpVoxelSpin_->value(), 'f', 3)
                << QStringLiteral("--min-overlap")
@@ -905,6 +936,7 @@ const QString tiltOffset = QString::number(parameterArmTiltOffsetSpin_->value())
         const QString registrationMode = parameterRegistrationModeCombo_->currentData().toString();
         if (registrationMode != QStringLiteral("auto"))
             result << QStringLiteral("--registration-mode") << registrationMode;
+        else result << QStringLiteral("--registration-mode") << QStringLiteral("free");
         if (parameterFusionStatisticalFilterCheck_->isChecked())
             result << QStringLiteral("--final-statistical-filter");
     };
@@ -925,8 +957,8 @@ const QString tiltOffset = QString::number(parameterArmTiltOffsetSpin_->value())
             QString();
 #endif
         staticExe = executablePath(root, {
-            QStringLiteral("applications/static_scan/build/Release/static_scan") + executableSuffix,
-            QStringLiteral("applications/static_scan/build/static_scan") + executableSuffix});
+            QStringLiteral("applications/PST16_CyclicGC/cpp/build/Release/capture_once") + executableSuffix,
+            QStringLiteral("applications/PST16_CyclicGC/cpp/build/capture_once") + executableSuffix});
         rotaryExe = executablePath(root, {
             QStringLiteral("applications/rotary_scan/build/Release/rotary_scan") + executableSuffix,
             QStringLiteral("applications/rotary_scan/build/rotary_scan") + executableSuffix});
@@ -963,7 +995,8 @@ const QString tiltOffset = QString::number(parameterArmTiltOffsetSpin_->value())
             requirePort();
             cancelFile = newCancelFilePath();
             program = rotaryExe;
-            arguments = {QStringLiteral("--mode"), QStringLiteral("trigger"), QStringLiteral("--frames"), QStringLiteral("18"),
+            arguments = {QStringLiteral("--mode"), QStringLiteral("trigger"), QStringLiteral("--frames"),
+                QStringLiteral("16"),
                 QStringLiteral("--groups"), QStringLiteral("24"), QStringLiteral("--port"), port,
                 QStringLiteral("--tilt-offset"), tiltOffset, QStringLiteral("--pan-speed"), panSpeed,
                 QStringLiteral("--pan-ms"), panDuration, QStringLiteral("--output"), output,
@@ -985,6 +1018,8 @@ const QString tiltOffset = QString::number(parameterArmTiltOffsetSpin_->value())
                 QStringLiteral("--tilt-offset"), tiltOffset, QStringLiteral("--pan-speed"), panSpeed,
                 QStringLiteral("--pan-ms"), panDuration, QStringLiteral("--led-ma"), ledCurrent,
                 QStringLiteral("--output"), output, QStringLiteral("--cancel-file"), cancelFile};
+            arguments << QStringLiteral("--pattern-set") << QStringLiteral("t16-gc5")
+                << QStringLiteral("--frames") << QStringLiteral("16") << QStringLiteral("--frame-order") << QStringLiteral("grouped");
             selectHardwareExposure(parameterMultiExposureSpin_->value());
             usesHardware = true;
             groupCount = 24;
@@ -2024,9 +2059,39 @@ void MainWindow::loadSettings() {
         return;
     }
     loadingSettings_ = true;
+#ifdef RECONSTRUCTION_GUI_TESTING
+    QSettings settings(QSettings::IniFormat,QSettings::UserScope,
+        QStringLiteral("3D Rotate Reconstruction"),QStringLiteral("Scanner GUI"));
+#else
     QSettings settings(QStringLiteral("3D Rotate Reconstruction"), QStringLiteral("Scanner GUI"));
+#endif
+#ifdef Q_OS_WIN
+    const auto migrationKey=QStringLiteral("t16WindowsSettingsVersion");
+#else
+    const auto migrationKey=QStringLiteral("t16LinuxSettingsVersion");
+#endif
+    const bool migrateT16=settings.value(migrationKey,0).toInt()<1;
+    const QStringList migratedNames={QStringLiteral("cameraCalibrationEdit"),QStringLiteral("calibrationEdit"),
+        QStringLiteral("parameterSingleExposureSpin"),QStringLiteral("parameterMultiExposureSpin"),
+        QStringLiteral("parameterLedCurrentSpin"),QStringLiteral("parameterPointVoxelSpin"),
+        QStringLiteral("parameterStatisticalFilterCheck"),QStringLiteral("parameterIcpVoxelSpin")};
     for (auto* widget : ui_->centralwidget->findChildren<QWidget*>()) {
         if (const auto* property = settingProperty(widget)) {
+            const auto pathKey=QStringLiteral("controls/")+widget->objectName();
+            const bool cameraPath=widget==ui_->cameraCalibrationEdit;
+            const bool depthPath=widget==ui_->calibrationEdit;
+            if((cameraPath || depthPath) && (migrateT16 || settings.value(pathKey).toString().trimmed().isEmpty())) {
+                const auto relative=cameraPath ?
+                    QStringLiteral("applications/PST16_CyclicGC/matlab/depth_results/calibration_measured_20261105/continuous_mapping/native_runtime.yml") :
+                    QStringLiteral("applications/PST16_CyclicGC/matlab/depth_results/calibration_measured_20261105/depth_calibration_t16_cyclic.mat");
+                widget->setProperty(property,projectRoot().filePath(relative));
+                settings.setValue(pathKey,widget->property(property));
+                continue;
+            }
+            if(migrateT16 && migratedNames.contains(widget->objectName())) {
+                settings.setValue(QStringLiteral("controls/")+widget->objectName(),widget->property(property));
+                continue;
+            }
             const auto key = QStringLiteral("controls/") + widget->objectName();
             if (settings.contains(key)) widget->setProperty(property, settings.value(key));
         }
@@ -2034,4 +2099,5 @@ void MainWindow::loadSettings() {
     if (settings.contains(QStringLiteral("windowGeometry")))
         restoreGeometry(settings.value(QStringLiteral("windowGeometry")).toByteArray());
     loadingSettings_ = false;
+    settings.setValue(migrationKey,1);
 }

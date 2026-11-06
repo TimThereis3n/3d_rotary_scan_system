@@ -7,6 +7,8 @@
 
 此目录保存 WSL2 → Jetson 的工具链、依赖同步和板端验证脚本。源码仍使用仓库现有 applications/reconstruction_cpp；不复制或替换 Windows 可执行程序。
 
+2026-11-06已完成T16与Windows功能同步，构建/部署脚本纳入16帧capture_once，GUI和Linux在线入口使用新标定。新T16使用CPU，板端原生构建保留旧T40 CUDA；新版已部署到既有GUI目录。实际验证、备份和跨平台误差见[同步报告](../applications/reconstruction_cpp/reports/JETSON_T16_SYNC_20261106.md)，下方旧日期记录作为历史保留。
+
 ## 已验证环境与范围
 
 2026-10-25 实际执行：

@@ -5,6 +5,7 @@
 #include "point_cloud_viewer.h"
 #include "task_paths.h"
 #include <QApplication>
+#include <QAction>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDir>
@@ -57,10 +58,24 @@ int simulateStorageBackend() {
     };
     const bool reconstruct = arguments.contains(QStringLiteral("--single-frame"));
     const QString output = value(QStringLiteral("--output"));
+    if(!reconstruct && arguments.contains(QStringLiteral("--calibration"))) {
+        QFile record(QDir(qEnvironmentVariable("RECON_GUI_STORAGE_TEST")).filePath(QStringLiteral("multiview.json")));
+        check(record.open(QIODevice::WriteOnly),"mock multiview record");
+        check(record.write(QJsonDocument(QJsonObject{{QStringLiteral("arguments"),QJsonArray::fromStringList(arguments)}}).toJson())>0,"mock multiview arguments");
+        return 0;
+    }
     const QString stage = reconstruct ? QStringLiteral("reconstruct") : QStringLiteral("capture");
     const QString input = reconstruct ? value(QStringLiteral("--input")) : output;
     const QString group = reconstruct ? value(QStringLiteral("--group")) : QStringLiteral("group_1");
     const QString directory = QDir(reconstruct ? input : output).filePath(group);
+    if(reconstruct) {
+        check(value(QStringLiteral("--pattern-set"))==QStringLiteral("t16-gc5"),"single reconstruction selects T16");
+    } else if(!arguments.contains(QStringLiteral("--mode")) && !arguments.contains(QStringLiteral("--demo"))) {
+        check(value(QStringLiteral("--gray-bits"))==QStringLiteral("5") &&
+              value(QStringLiteral("--frame-order"))==QStringLiteral("grouped") &&
+              value(QStringLiteral("--start-index"))==QStringLiteral("1") &&
+              arguments.contains(QStringLiteral("--gui-group-names")),"single capture selects 16-frame grouped group_1");
+    }
     if (!reconstruct) {
         check(QDir().mkpath(directory), "mock capture directory");
         for (const auto& name : gui_task_paths::requiredCaptureImageNames()) {
@@ -160,6 +175,38 @@ void checkSingleViewStorage() {
                   gui_task_paths::containsCompleteCapture(original),
               "existing source remains intact without any duplicate in reconstruction output");
     }
+    auto* port=window.findChild<QComboBox*>("serialPortCombo");
+    port->addItem(QStringLiteral("COM_TEST"));port->setCurrentText(QStringLiteral("COM_TEST"));
+    const auto waitTask=[&](QPushButton* button){button->click();check(waitFor([&]{return button->isEnabled() && process->state()==QProcess::NotRunning;}),"intercepted multiview task finishes");};
+    const auto checkT16=[&](const QJsonArray& args){
+        int index=-1;for(int i=0;i<args.size();++i)if(args.at(i).toString()==QStringLiteral("--pattern-set")){index=i;break;}
+        check(index>=0 && args.at(index+1).toString()==QStringLiteral("t16-gc5"),"multiview selects T16");
+        check(args.contains(QStringLiteral("--no-multiview-filter")),"ordinary merge is default");
+    };
+    for(const auto& buttonName:{"rotaryCaptureButton","demoScanButton"}) {
+        window.findChild<QLineEdit*>("rotaryCaptureOutputEdit")->setText(fixture.filePath(QString::fromLatin1(buttonName)));
+        waitTask(window.findChild<QPushButton*>(buttonName));
+        const auto args=readRecord(QStringLiteral("capture")).value(QStringLiteral("arguments")).toArray();
+        int index=-1;for(int i=0;i<args.size();++i)if(args.at(i).toString()==QStringLiteral("--frames")){index=i;break;}
+        check(index>=0 && args.at(index+1).toString()==QStringLiteral("16") &&
+              args.contains(QStringLiteral("t16-gc5")) && args.contains(QStringLiteral("grouped")),"capture and demo select 16 grouped frames");
+    }
+    const auto multiInput=fixture.filePath(QStringLiteral("multi_input"));
+    check(QDir().mkpath(multiInput+QStringLiteral("/group_001")) && QDir().mkpath(multiInput+QStringLiteral("/group_002")),"mock rotary input");
+    window.findChild<QLineEdit*>("rotaryRebuildInputEdit")->setText(multiInput);
+    window.findChild<QLineEdit*>("rotaryRebuildOutputEdit")->setText(fixture.filePath(QStringLiteral("multi_output")));
+    auto* visibility=window.findChild<QCheckBox*>("parameterT16VisibilityCheck");
+    check(visibility && !visibility->isChecked(),"visibility filtering is optional and off by default");
+    for(bool enabled:{false,true}) {
+        visibility->setChecked(enabled);
+        waitTask(window.findChild<QPushButton*>("rotaryRebuildButton"));
+        auto args=readRecord(QStringLiteral("multiview")).value(QStringLiteral("arguments")).toArray();checkT16(args);
+        check(args.contains(QStringLiteral("--t16-visibility"))==enabled,"offline visibility selection is forwarded");
+        window.findChild<QLineEdit*>("rotaryCaptureReconstructOutputEdit")->setText(fixture.filePath(QStringLiteral("online_%1").arg(enabled)));
+        waitTask(window.findChild<QPushButton*>("rotaryCaptureReconstructButton"));
+        args=readRecord(QStringLiteral("multiview")).value(QStringLiteral("arguments")).toArray();checkT16(args);
+        check(args.contains(QStringLiteral("--t16-visibility"))==enabled,"online visibility selection is forwarded");
+    }
     qunsetenv("RECON_GUI_STORAGE_TEST");
 }
 #endif
@@ -228,13 +275,36 @@ int main(int argc, char *argv[]) {
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, settings.path());
         QDir().mkpath(QDir(settings.path()).filePath(QStringLiteral("3D Rotate Reconstruction")));
         {
-            QSettings previous(QStringLiteral("3D Rotate Reconstruction"), QStringLiteral("Scanner GUI"));
+            QSettings previous(QSettings::IniFormat,QSettings::UserScope,
+                QStringLiteral("3D Rotate Reconstruction"),QStringLiteral("Scanner GUI"));
             previous.setValue(QStringLiteral("controls/cameraTriggerModeCombo"), QStringLiteral("触发开启"));
+#ifdef Q_OS_WIN
+            previous.setValue(QStringLiteral("controls/calibrationEdit"),QStringLiteral("old_T40.mat"));
+            previous.setValue(QStringLiteral("controls/cameraCalibrationEdit"),QStringLiteral("old_camera.yml"));
+#endif
             previous.sync();
         }
         MainWindow window;
         check(window.findChild<QComboBox *>("cameraTriggerModeCombo")->currentIndex() == 0,
               "startup disables trigger even when the previous session saved it enabled");
+#ifdef Q_OS_WIN
+        {
+            auto* depth=window.findChild<QLineEdit*>("calibrationEdit");
+            auto* runtime=window.findChild<QLineEdit*>("cameraCalibrationEdit");
+            const auto expectedDepth=depth->text(),expectedRuntime=runtime->text();
+            check(expectedDepth.endsWith(QStringLiteral("depth_calibration_t16_cyclic.mat")) &&
+                  expectedRuntime.endsWith(QStringLiteral("native_runtime.yml")),"old T40 calibration preferences migrate to matching T16 files");
+            QSettings migrated(QSettings::IniFormat,QSettings::UserScope,
+                QStringLiteral("3D Rotate Reconstruction"),QStringLiteral("Scanner GUI"));
+            check(migrated.value(QStringLiteral("controls/calibrationEdit")).toString()==expectedDepth &&
+                  migrated.value(QStringLiteral("controls/cameraCalibrationEdit")).toString()==expectedRuntime,
+                  "initial migration persists nonempty calibration paths");
+            migrated.setValue(QStringLiteral("controls/calibrationEdit"),QString());
+            migrated.setValue(QStringLiteral("controls/cameraCalibrationEdit"),QString());migrated.sync();
+            window.findChild<QAction*>("actionLoadSettings")->trigger();
+            check(depth->text()==expectedDepth && runtime->text()==expectedRuntime,"loading empty saved paths restores the T16 pair");
+        }
+#endif
 #ifdef Q_OS_LINUX
         auto *defaultPort = window.findChild<QComboBox *>("serialPortCombo");
         auto *defaultBackend = window.findChild<HardwareBackend *>();
@@ -289,7 +359,9 @@ int main(int argc, char *argv[]) {
         for (auto *group : window.findChildren<QGroupBox *>())
             duplicateReconstructionParameters |= group->title() == QStringLiteral("重建与融合参数");
         check(!duplicateReconstructionParameters, "reconstruction page no longer duplicates parameter settings");
-        check(singleExposure && singleExposure->value() == 80000 && multiExposure && multiExposure->value() == 80000 &&
+        const int expectedExposure=
+            60000;
+        check(singleExposure && singleExposure->value() == expectedExposure && multiExposure && multiExposure->value() == expectedExposure &&
                   singleExposure->minimum() == 1 && singleExposure->maximum() == 1000000 &&
                   multiExposure->minimum() == 1 && multiExposure->maximum() == 1000000,
               "single- and multi-view exposure defaults and writable ranges");

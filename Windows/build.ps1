@@ -11,8 +11,8 @@ $repoRoot = Split-Path -Parent $PSScriptRoot
 $modules = switch ($Component) {
     'GUI' { 'reconstruction_gui' }
     'Reconstruction' { 'reconstruction_cpp' }
-    'Scanners' { 'static_scan'; 'rotary_scan' }
-    'All' { 'reconstruction_cpp'; 'reconstruction_gui'; 'static_scan'; 'rotary_scan' }
+    'Scanners' { 'PST16_CyclicGC/cpp'; 'rotary_scan' }
+    'All' { 'reconstruction_cpp'; 'reconstruction_gui'; 'PST16_CyclicGC/cpp'; 'rotary_scan' }
 }
 $previousPluginPath = $env:QT_QPA_PLATFORM_PLUGIN_PATH
 try {

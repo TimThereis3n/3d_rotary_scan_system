@@ -32,6 +32,10 @@ struct Options {
     std::string port = "/dev/ttyUSB1";
     std::string triggerSource = "line3";
     std::string registrationMode;
+    std::string patternSet = "legacy18";
+    bool t16Visibility = false;
+    bool noMultiviewFilter = false;
+    int frames() const { return patternSet=="t16-gc5"?16:18; }
     double exposureUs = 80000.0;
     double ledMa = 305.0;
     double finalFusionVoxelMM = 0.2;
@@ -234,6 +238,12 @@ Options parse(int argc, char** argv) {
         else if (arg == "--groups") o.groups = integer(value(), 1, 999, "--groups");
         else if (arg == "--replay-delay-ms") o.replayDelayMs = integer(value(), 0, 60000, "--replay-delay-ms");
         else if (arg == "--reconstruction-exe") o.reconstruction = value();
+        else if (arg == "--pattern-set") {
+            o.patternSet=value();
+            if(o.patternSet!="legacy18" && o.patternSet!="t16-gc5") throw std::runtime_error("Invalid --pattern-set.");
+        }
+        else if (arg == "--t16-visibility") o.t16Visibility=true;
+        else if (arg == "--no-multiview-filter") o.noMultiviewFilter=true;
         else if (arg == "--calibration") o.calibration = value();
         else if (arg == "--camera") o.camera = value();
         else if (arg == "--registration-mode") {
@@ -250,7 +260,7 @@ Options parse(int argc, char** argv) {
         else if (arg == "--single-depth-max-mm") o.singleDepthMaxMM = real(value(), 1.0, 2000.0, "--single-depth-max-mm");
         else if (arg == "--multiview-depth-min-mm") o.multiviewDepthMinMM = real(value(), 1.0, 2000.0, "--multiview-depth-min-mm");
         else if (arg == "--multiview-depth-max-mm") o.multiviewDepthMaxMM = real(value(), 1.0, 2000.0, "--multiview-depth-max-mm");
-        else if (arg == "--postprocess-voxel-mm") o.postprocessVoxelMM = real(value(), 0.01, 10.0, "--postprocess-voxel-mm");
+        else if (arg == "--postprocess-voxel-mm") o.postprocessVoxelMM = real(value(), 0.0, 10.0, "--postprocess-voxel-mm");
         else if (arg == "--statistical-neighbors") o.statisticalNeighbors = integer(value(), 1, 256, "--statistical-neighbors");
         else if (arg == "--statistical-std-multiplier") o.statisticalStdMultiplier = real(value(), 0.1, 10.0, "--statistical-std-multiplier");
         else if (arg == "--no-statistical-filter") o.statisticalFilter = false;
@@ -269,6 +279,7 @@ Options parse(int argc, char** argv) {
         else if (arg == "--replay-fail-after") o.replayFailAfter = integer(value(), 1, 999, "--replay-fail-after");
         else throw std::runtime_error("Unknown online_scan option: " + arg);
     }
+    if(o.t16Visibility && o.frames()!=16)throw std::runtime_error("--t16-visibility requires t16-gc5.");
     return o;
 }
 
@@ -291,6 +302,9 @@ std::vector<std::string> consumerArguments(const Options& o, int groups,
         "--postprocess-voxel-mm", std::to_string(o.postprocessVoxelMM),
         "--statistical-neighbors", std::to_string(o.statisticalNeighbors),
         "--statistical-std-multiplier", std::to_string(o.statisticalStdMultiplier)};
+    args.push_back("--pattern-set");args.push_back(o.patternSet);
+    if(o.noMultiviewFilter || o.frames()==16)args.push_back("--no-multiview-filter");
+    if(o.t16Visibility)args.push_back("--t16-visibility");
     args.push_back(o.saveGroupImages ? "--save-group-images" : "--no-save-group-images");
     args.push_back(o.saveGroupMaps ? "--save-group-maps" : "--no-save-group-maps");
     args.push_back(o.saveGroupPointClouds ? "--save-group-pointclouds" : "--no-save-group-pointclouds");
@@ -313,12 +327,12 @@ int replayProducer(const Options& o) {
     for (int id = 1; id <= o.groups; ++id) {
         const fs::path source = o.replay / groupName(id);
         const fs::path destination = o.images / groupName(id);
-        if (capture_completion::snapshot(source).empty())
+        if (capture_completion::snapshot(source,o.frames()).empty())
             throw std::runtime_error("Replay source has incomplete group " + groupName(id));
         fs::create_directories(destination);
-        for (const auto& name : capture_completion::patternNames())
+        for (const auto& name : capture_completion::patternNames(o.frames()))
             fs::copy_file(source / name, destination / name);
-        capture_completion::publish(destination);
+        capture_completion::publish(destination,o.frames());
         std::cout << "[Replay] published " << groupName(id) << std::endl;
         if (o.replayFailAfter == id) return 23;
         if (id < o.groups) std::this_thread::sleep_for(std::chrono::milliseconds(o.replayDelayMs));
@@ -371,7 +385,7 @@ int main(int argc, char** argv) try {
         throw std::runtime_error("rotary_scan executable is missing.");
     if (!o.replay.empty()) {
         for (int id = 1; id <= o.groups; ++id)
-            if (capture_completion::snapshot(o.replay / groupName(id)).empty())
+            if (capture_completion::snapshot(o.replay / groupName(id),o.frames()).empty())
                 throw std::runtime_error("Replay source has incomplete group " + groupName(id));
     }
     if (o.dryRun) {
@@ -405,7 +419,8 @@ int main(int argc, char** argv) try {
     const fs::path producerExecutable = o.replay.empty() ? rotary : fs::absolute(argv[0]);
     std::vector<std::string> producerArgs;
     if (o.replay.empty()) {
-        producerArgs = {"--mode", "trigger", "--groups", "24", "--frames", "18",
+        producerArgs = {"--mode", "trigger", "--groups", "24", "--frames", std::to_string(o.frames()),
+            "--pattern-set",o.patternSet,"--frame-order","grouped",
             "--pan-speed", std::to_string(o.panSpeed), "--pan-ms", std::to_string(o.panMs),
             "--tilt-offset", std::to_string(o.tiltOffset), "--exposure-us", std::to_string(o.exposureUs),
             "--trigger-source", o.triggerSource, "--led-ma", std::to_string(o.ledMa),
@@ -413,7 +428,7 @@ int main(int argc, char** argv) try {
     } else {
         producerArgs = {"--replay-producer", "--replay-input", o.replay.string(),
             "--input", o.images.string(), "--groups", std::to_string(captureGroups),
-            "--replay-delay-ms", std::to_string(o.replayDelayMs)};
+            "--replay-delay-ms", std::to_string(o.replayDelayMs),"--pattern-set",o.patternSet};
         if (o.replayFailAfter) {
             producerArgs.push_back("--replay-fail-after");
             producerArgs.push_back(std::to_string(o.replayFailAfter));

@@ -91,6 +91,8 @@ Eigen::Matrix4d columnHomogeneousMatrix(const RowTransform& transform);
 bool coordinatesWithinBounds(const Points& points, double maxCoordinateMM);
 Validation validateIcpCandidate(const Points& source, const Points& target,
                                 const RowTransform& transform, const QualityOptions& quality);
+// Reuse the existing double-precision exact search for final-pose loop checks.
+std::vector<double> nearestSquaredDistances(const Points& queries,const Points& reference);
 RegistrationResult markerFreeIcp(const Points& source, const Points& target,
                                  const RegistrationOptions& options);
 Eigen::Vector3d rotationAxisOf(const Eigen::Matrix3d& rotation);
