@@ -21,6 +21,7 @@ public:
 
     void openPointCloud(const QString& path);
     void refreshPointCloud(const QString& path);
+    PointCloudViewer* viewer() const { return viewer_; }
 
 public slots:
     void reject() override;

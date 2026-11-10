@@ -120,6 +120,15 @@ void PointCloudViewer::paintGL() {
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing);
         QFont font = painter.font(); font.setBold(true); painter.setFont(font);
+        if (connectLandmarks_) {
+            painter.setPen(QPen(QColor(255, 172, 36), 2));
+            for (qsizetype i = 1; i < landmarks_.size(); ++i) {
+                bool startVisible = false, endVisible = false;
+                const auto start = projectPoint(landmarks_[i-1], &startVisible);
+                const auto end = projectPoint(landmarks_[i], &endVisible);
+                if (startVisible && endVisible) painter.drawLine(start, end);
+            }
+        }
         for (qsizetype i = 0; i < landmarks_.size(); ++i) {
             bool visible = false;
             const auto pixel = projectPoint(landmarks_[i], &visible);
@@ -158,8 +167,8 @@ void PointCloudViewer::setPickingEnabled(bool enabled) {
     pickingEnabled_ = enabled;
     setToolTip(enabled ? QStringLiteral("Shift + 左键选点；左键拖动旋转，右键拖动平移，滚轮缩放。编号标记可透视显示。") : QString());
 }
-void PointCloudViewer::setLandmarks(const QVector<QVector3D>& points, const QVector<int>& numbers) {
-    landmarks_ = points; landmarkNumbers_ = numbers; update();
+void PointCloudViewer::setLandmarks(const QVector<QVector3D>& points, const QVector<int>& numbers, bool connectPoints) {
+    landmarks_ = points; landmarkNumbers_ = numbers; connectLandmarks_ = connectPoints; update();
 }
 
 bool PointCloudViewer::pickPoint(const QPointF& pixel, QVector3D& point) const {
@@ -201,6 +210,7 @@ void PointCloudViewer::setGroups(QVector<PointCloudGroupData> groups) {
     updateBounds();
     rebuildVertices();
     resetView();
+    emit visibleCloudChanged();
     emit viewChanged();
 }
 
@@ -218,6 +228,7 @@ void PointCloudViewer::setVisibleGroups(const QSet<int>& indices) {
     updateBounds();
     rebuildVertices();
     update();
+    emit visibleCloudChanged();
     emit viewChanged();
 }
 

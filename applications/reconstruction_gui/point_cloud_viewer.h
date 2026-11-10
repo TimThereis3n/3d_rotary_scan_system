@@ -47,13 +47,14 @@ public:
     QVector3D minimum() const;
     QVector3D maximum() const;
     void setPickingEnabled(bool enabled);
-    void setLandmarks(const QVector<QVector3D>& points, const QVector<int>& numbers);
+    void setLandmarks(const QVector<QVector3D>& points, const QVector<int>& numbers, bool connectPoints = false);
     qsizetype landmarkCount() const { return landmarks_.size(); }
     bool pickPoint(const QPointF& pixel, QVector3D& point) const;
     QPointF projectPoint(const QVector3D& point, bool* visible = nullptr) const;
 
 signals:
     void viewChanged();
+    void visibleCloudChanged();
     void pointPicked(QVector3D point);
 
 protected:
@@ -95,4 +96,5 @@ private:
     bool pickingEnabled_ = false;
     QVector<QVector3D> landmarks_;
     QVector<int> landmarkNumbers_;
+    bool connectLandmarks_ = false;
 };

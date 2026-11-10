@@ -121,6 +121,7 @@ add_executable(reconstruction_gui
     point_cloud_viewer.h
     point_cloud_data.cpp
     point_cloud_data.h
+    measurement_page.cpp measurement_page.h
     cloud_cleanup.cpp cloud_cleanup.h
     mesh_processing.cpp mesh_processing.h
     mesh_page.cpp mesh_page.h)

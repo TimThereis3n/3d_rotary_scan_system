@@ -7,6 +7,7 @@
 #include <QApplication>
 #include <QAction>
 #include <QCheckBox>
+#include <QClipboard>
 #include <QComboBox>
 #include <QDir>
 #include <QDoubleSpinBox>
@@ -23,6 +24,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLineEdit>
+#include <QMouseEvent>
 #include <QPushButton>
 #include <QRect>
 #include <QSettings>
@@ -142,12 +144,16 @@ void checkSingleViewStorage() {
     auto* rebuild = window.findChild<QPushButton*>("rebuildGroupButton");
     auto* cleanup = window.findChild<QCheckBox*>("parameterAutoCleanupCheck");
     auto* reference = window.findChild<QLineEdit*>("parameterEmptyReferenceEdit");
-    auto* preview = window.findChild<PointCloudPreviewDialog*>();
+    auto* preview = window.findChild<PointCloudPreviewDialog*>("pointCloudPreviewPage");
     auto* previewPath = preview ? preview->findChild<QLineEdit*>("filePathEdit") : nullptr;
+    auto* measurementLatest = window.findChild<QPushButton*>("measurementLatestButton");
+    auto* measurementPreview = window.findChild<PointCloudPreviewDialog*>("measurementPreview");
     check(retain && captureOutput && capture && rebuildInput && rebuildOutput && rebuild,
           "single-view storage controls");
     check(cleanup && cleanup->isChecked() && reference && previewPath,
           "automatic cleanup is on by default");
+    check(measurementLatest && !measurementLatest->isEnabled() && measurementPreview,
+          "measurement waits for the first reconstruction");
     const auto readRecord = [&](const QString& stage) {
         QFile file(fixture.filePath(stage + QStringLiteral(".json")));
         check(file.open(QIODevice::ReadOnly), "read intercepted backend record");
@@ -170,10 +176,17 @@ void checkSingleViewStorage() {
             const auto cloud = QDir(output).filePath(QStringLiteral("group_pointclouds/group_1_single_frame_postprocessed"));
             check(QFileInfo::exists(cloud+QStringLiteral("_cleaned.ply")) == failure.isEmpty(),
                   "only successful reconstructions produce a cleaned cloud");
-            if (failure.isEmpty())
+            if (failure.isEmpty()) {
                 check(QFileInfo::exists(cloud+QStringLiteral(".ply")) &&
                       previewPath->text() == cloud+QStringLiteral("_cleaned.ply"),
                       "default cleanup previews the derivative and retains the original");
+                check(measurementLatest->isEnabled(), "measurement can load the latest reconstruction");
+                measurementLatest->click();
+                check(waitFor([&] { return measurementPreview->viewer()->visiblePointCount() == 121; }) &&
+                      measurementPreview->findChild<QLineEdit*>("filePathEdit")->text() ==
+                          cloud+QStringLiteral("_cleaned.ply"),
+                      "measurement opens the latest cleaned reconstruction");
+            }
             if (keep) {
                 check(QDir::cleanPath(input) == QDir::cleanPath(saved) &&
                           gui_task_paths::containsCompleteCapture(QDir(saved).filePath(QStringLiteral("group_1"))),
@@ -401,11 +414,14 @@ int main(int argc, char *argv[]) {
         auto *servoWriteStatus = window.findChild<QLabel *>("servoWriteStatus");
         auto *reconstructionWriteStatus = window.findChild<QLabel *>("reconstructionWriteStatus");
         auto *icpWriteStatus = window.findChild<QLabel *>("icpWriteStatus");
-        const int expectedPageCount = 6;
+        const int expectedPageCount = 7;
         check(pages && pages->tabText(5) == QStringLiteral("手动特征对齐"), "manual feature alignment page");
         check(pages && pages->count() == expectedPageCount && pages->tabText(2) == QStringLiteral("参数配置") &&
                   pages->tabText(3) == QStringLiteral("点云预览") && pages->tabText(4) == QStringLiteral("网格化&&填充"),
               "parameter and point cloud pages follow the existing hardware and reconstruction pages");
+        auto* measurement = window.findChild<QWidget*>("measurementPage");
+        check(measurement && pages->widget(6) == measurement && pages->tabText(6) == QStringLiteral("测量"),
+              "measurement has its own tab");
         auto *previewPage = window.findChild<PointCloudPreviewDialog *>("pointCloudPreviewPage");
         auto *viewer = previewPage ? previewPage->findChild<PointCloudViewer *>("pointCloudViewer") : nullptr;
         auto *previewInfo = previewPage ? previewPage->findChild<QLabel *>("fileInfoLabel") : nullptr;
@@ -620,7 +636,7 @@ int main(int argc, char *argv[]) {
             QFile cloud(previewPath);
             check(cloud.open(QIODevice::WriteOnly) && cloud.write(
                 "ply\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\n"
-                "property float z\nend_header\n0 0 0\n1 0 0\n0 1 1\n") > 0,
+                "property float z\nend_header\n0 0 0\n3 4 0\n-4 3 12\n") > 0,
                 "create point cloud page fixture");
         }
         window.showPointCloudPreview(previewPath);
@@ -649,6 +665,54 @@ int main(int argc, char *argv[]) {
         pages->setCurrentWidget(previewPage);
         check(viewer->pointCount() == 3 && !previewPage->isHidden(),
               "switching back to the preview retains the loaded cloud");
+        auto* measurementPreview = measurement->findChild<PointCloudPreviewDialog*>("measurementPreview");
+        auto* measureMode = measurement->findChild<QComboBox*>("measurementModeCombo");
+        auto* measureResult = measurement->findChild<QLabel*>("measurementResultLabel");
+        auto* measureBounds = measurement->findChild<QLabel*>("measurementBoundsLabel");
+        auto* measureCoordinates = measurement->findChild<QLabel*>("measurementCoordinatesLabel");
+        auto* measureUndo = measurement->findChild<QPushButton*>("measurementUndoButton");
+        auto* measureCopy = measurement->findChild<QPushButton*>("measurementCopyButton");
+        check(measurementPreview && measureMode && measureResult && measureBounds && measureCoordinates &&
+              measureUndo && measureCopy, "measurement controls");
+        pages->setCurrentWidget(measurement);
+        auto* measureViewer = measurementPreview->viewer();
+        measurementPreview->openPointCloud(previewPath);
+        check(waitFor([&] { return measureViewer->pointCount() == 3; }) &&
+              measureBounds->text().contains(QStringLiteral("X 7.000   Y 4.000   Z 12.000 mm")),
+              "measurement bounds use all visible points");
+        measureViewer->resize(640, 480);
+        measureViewer->resetView();
+        const auto pick = [&](const QVector3D& point) {
+            bool visible = false;
+            const auto pixel = measureViewer->projectPoint(point, &visible);
+            check(visible, "measurement test point is visible");
+            QMouseEvent click(QEvent::MouseButtonPress, pixel, pixel, Qt::LeftButton, Qt::LeftButton, Qt::ShiftModifier);
+            QApplication::sendEvent(measureViewer, &click);
+        };
+        const QVector3D a(3, 4, 0), b(0, 0, 0), c(-4, 3, 12);
+        pick(b);
+        pick(b);
+        check(measureViewer->landmarkCount() == 1 && !measureCopy->isEnabled(), "duplicate picks do not advance");
+        pick(a);
+        check(measureViewer->landmarkCount() == 2 && measureCopy->isEnabled() &&
+              measureResult->text().contains(QStringLiteral("5.000 mm")), "Shift-click distance uses 3D coordinates");
+        measureCopy->click();
+        check(QApplication::clipboard()->text().contains(QStringLiteral("5.000 mm")), "copy includes measured distance");
+        measureUndo->click();
+        check(measureViewer->landmarkCount() == 1 && !measureCopy->isEnabled(), "undo clears the completed result");
+        measureMode->setCurrentIndex(measureMode->findData(3));
+        pick(a);
+        pick(b);
+        pick(c);
+        check(measureViewer->landmarkCount() == 3 &&
+              measureResult->text().contains(QStringLiteral("90.000°")), "angle uses the second point as vertex");
+        measureMode->setCurrentIndex(measureMode->findData(1));
+        pick(c);
+        check(measureCopy->isEnabled() && measureCoordinates->text().contains(QStringLiteral("X -4.000   Y 3.000   Z 12.000 mm")),
+              "point coordinate mode shows the selected vertex");
+        measurementPreview->openPointCloud(missingPreview);
+        check(measureViewer->landmarkCount() == 0 && measureViewer->pointCount() == 0 && !measureCopy->isEnabled(),
+              "changing files clears selections and results");
         pages->setCurrentIndex(0);
         if (argc >= 4 && QString::fromLocal8Bit(argv[1]) == QStringLiteral("--point-cloud-screenshot")) {
             emit backend->projectorState(false, false);

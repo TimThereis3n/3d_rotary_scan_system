@@ -4,6 +4,7 @@
 #include "cloud_cleanup.h"
 #include "point_cloud_data.h"
 #include "mesh_page.h"
+#include "measurement_page.h"
 #include "manual_alignment_page.h"
 #include "led_current_dialog.h"
 #include "task_paths.h"
@@ -155,6 +156,8 @@ ui_->setupUi(this);
     // Escape Qt's mnemonic marker so the tab displays one literal ampersand.
     ui_->mainPages->addTab(meshPage_, QStringLiteral("网格化&&填充"));
     ui_->mainPages->addTab(new ManualAlignmentPage(ui_->mainPages), QStringLiteral("手动特征对齐"));
+    measurementPage_ = new MeasurementPage(ui_->mainPages);
+    ui_->mainPages->addTab(measurementPage_, QStringLiteral("测量"));
     ledCurrentDialog_ = new LedCurrentDialog(this);
     ui_->hardwarePageLayout->setColumnStretch(0, 39);
     ui_->hardwarePageLayout->setColumnStretch(1, 23);
@@ -2028,6 +2031,7 @@ void MainWindow::showPointCloudPreview(const QString& filePath) {
 void MainWindow::previewCompletedCloud(const QString& path, bool merged) {
     if (!parameterAutoCleanupCheck_->isChecked()) {
         if (merged) meshPage_->setFusedPointCloud(path);
+        measurementPage_->setLatestPointCloud(path);
         showPointCloudPreview(path);
         return;
     }
@@ -2044,6 +2048,7 @@ void MainWindow::previewCompletedCloud(const QString& path, bool merged) {
         cleanupPending_ = false;
         const auto display = result.path.isEmpty() ? path : result.path;
         if (merged) meshPage_->setFusedPointCloud(display);
+        measurementPage_->setLatestPointCloud(display);
         showPointCloudPreview(display);
         if (result.error.isEmpty()) {
             appendLog(QStringLiteral("自动清理完成，%1 点中保留 %2 点（空台 %3 点，底面及下方 %4 点已去除）。")

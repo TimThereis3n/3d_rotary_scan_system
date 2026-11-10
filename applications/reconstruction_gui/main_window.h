@@ -14,6 +14,7 @@ class PointCloudPreviewDialog;
 struct CleanupExport;
 template<class T> class QFutureWatcher;
 class MeshPage;
+class MeasurementPage;
 class LedCurrentDialog;
 
 namespace Ui {
@@ -90,6 +91,7 @@ void updateScanSchedule();
     QFutureWatcher<CleanupExport>* cleanupWatcher_ = nullptr;
     bool cleanupPending_ = false;
     MeshPage* meshPage_ = nullptr;
+    MeasurementPage* measurementPage_ = nullptr;
 LedCurrentDialog* ledCurrentDialog_ = nullptr;
     QWidget* parameterPage_ = nullptr;
     QSpinBox* parameterSingleExposureSpin_ = nullptr;
