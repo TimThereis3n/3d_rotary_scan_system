@@ -1,6 +1,8 @@
 #include "main_window.h"
 #include "ui_main_window.h"
 #include "point_cloud_preview.h"
+#include "cloud_cleanup.h"
+#include "point_cloud_data.h"
 #include "mesh_page.h"
 #include "manual_alignment_page.h"
 #include "led_current_dialog.h"
@@ -20,6 +22,8 @@
 #include <QEvent>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QFutureWatcher>
+#include <QtConcurrent/QtConcurrentRun>
 #include <QFrame>
 #include <QHeaderView>
 #include <QGridLayout>
@@ -56,6 +60,15 @@
 #define NOMINMAX
 #include <windows.h>
 #endif
+
+struct CleanupExport {
+    QString path;
+    QString error;
+    qsizetype inputPoints = 0;
+    qsizetype keptPoints = 0;
+    qsizetype referenceRemoved = 0;
+    qsizetype supportRemoved = 0;
+};
 
 namespace {
 // Save GUI preferences only; loading preferences must not start hardware actions.
@@ -311,6 +324,10 @@ ui_->setupUi(this);
 }
 
 MainWindow::~MainWindow() {
+    if (cleanupWatcher_) {
+        disconnect(cleanupWatcher_, nullptr, this, nullptr);
+        cleanupWatcher_->waitForFinished();
+    }
     if (hardware_) hardware_->shutdown();
     delete ui_;
 }
@@ -517,8 +534,25 @@ void MainWindow::buildParameterPage() {
     reconstructionGrid->addWidget(reconstructionFilterCurrent, 8, 3);
     auto* reconstructionWriteButton = new QPushButton(QStringLiteral("写入重建参数"), content);
     reconstructionWriteButton->setObjectName(QStringLiteral("writeReconstructionParametersButton"));
-    reconstructionGrid->addWidget(reconstructionWriteButton, 9, 0, 1, 5);
-    makeFeedback(reconstructionGrid, 10, QStringLiteral("reconstruction"));
+    parameterAutoCleanupCheck_ = new QCheckBox(QStringLiteral("重建后自动去背景与转台"), content);
+    parameterAutoCleanupCheck_->setObjectName(QStringLiteral("parameterAutoCleanupCheck"));
+    parameterAutoCleanupCheck_->setChecked(true);
+    parameterAutoCleanupCheck_->setToolTip(QStringLiteral("自动另存 _cleaned.ply，并在点云预览中打开。原始 PLY 可在结果目录中查看。"));
+    reconstructionGrid->addWidget(parameterAutoCleanupCheck_, 9, 0, 1, 5);
+    parameterEmptyReferenceEdit_ = new QLineEdit(content);
+    parameterEmptyReferenceEdit_->setObjectName(QStringLiteral("parameterEmptyReferenceEdit"));
+    parameterEmptyReferenceEdit_->setPlaceholderText(QStringLiteral("可选，同坐标与转台姿态的 PLY"));
+    auto* chooseReference = new QPushButton(QStringLiteral("选择 PLY"), content);
+    reconstructionGrid->addWidget(new QLabel(QStringLiteral("单视角空台参考"), content), 10, 0);
+    reconstructionGrid->addWidget(parameterEmptyReferenceEdit_, 10, 1, 1, 3);
+    reconstructionGrid->addWidget(chooseReference, 10, 4);
+    connect(chooseReference, &QPushButton::clicked, this, [this] {
+        const auto path = QFileDialog::getOpenFileName(this, QStringLiteral("选择单视角空台参考"),
+            parameterEmptyReferenceEdit_->text(), QStringLiteral("PLY 点云 (*.ply)"));
+        if (!path.isEmpty()) parameterEmptyReferenceEdit_->setText(path);
+    });
+    reconstructionGrid->addWidget(reconstructionWriteButton, 11, 0, 1, 5);
+    makeFeedback(reconstructionGrid, 12, QStringLiteral("reconstruction"));
     sections->addWidget(reconstructionSection, 1, 1);
     connect(reconstructionWriteButton, &QPushButton::clicked, this, &MainWindow::applyReconstructionParameters);
 
@@ -851,7 +885,7 @@ void MainWindow::connectTaskBackend() {
 }
 
 void MainWindow::startTask(TaskKind task) {
-    if (task == TaskKind::None || taskKind_ != TaskKind::None || pendingTaskStart_ ||
+    if (task == TaskKind::None || taskKind_ != TaskKind::None || pendingTaskStart_ || cleanupPending_ ||
         !taskProcess_ || taskProcess_->state() != QProcess::NotRunning) {
         if (task != TaskKind::None) appendLog(QStringLiteral("已有任务运行中，请等待或先停止当前任务。"));
         return;
@@ -1467,8 +1501,10 @@ void MainWindow::handleTaskFinished(int exitCode, QProcess::ExitStatus exitStatu
     reconstructedCount_ = 0;
     ui_->taskProgressBar->setRange(0, 100);
     ui_->taskProgressBar->setValue(success ? 100 : 0);
-    ui_->taskProgressBar->setFormat(success ? QStringLiteral("完成") : QStringLiteral("已停止/失败"));
-    ui_->queueStatusLabel->setText(success ? QStringLiteral("队列：空闲  |  已完成")
+    ui_->taskProgressBar->setFormat(cleanupPending_ ? QStringLiteral("正在清理点云") :
+        success ? QStringLiteral("完成") : QStringLiteral("已停止/失败"));
+    ui_->queueStatusLabel->setText(cleanupPending_ ? QStringLiteral("队列：自动去背景与转台") :
+                                   success ? QStringLiteral("队列：空闲  |  已完成")
                                            : QStringLiteral("队列：空闲  |  任务未完整完成"));
     ui_->captureStatusLabel->setText(QStringLiteral("采集状态：空闲"));
     updateTaskControls();
@@ -1520,7 +1556,7 @@ void MainWindow::updateTaskControls() {
                          ui_->rotaryCaptureButton, ui_->rotaryRebuildButton,
                          ui_->singleCaptureReconstructButton, ui_->rotaryCaptureReconstructButton,
                          ui_->demoScanButton})
-        button->setEnabled(!active);
+        button->setEnabled(!active && !cleanupPending_);
     ui_->stopTaskButton->setEnabled(active && !stopRequested_);
     ui_->stopCaptureButton->setEnabled((taskUsesHardware_ && active && !stopRequested_) ||
         previewRunning_ || capturingImage_ || panMoving_ || projectorProjectionActive_);
@@ -1545,7 +1581,7 @@ void MainWindow::publishTaskOutputs(bool complete) {
         if (QFileInfo(cloud).isFile()) {
             setGroupPointCloudPath(groupId, cloud);
             updateGroupStatus(groupId, 2, QStringLiteral("已重建"));
-            if (complete) showPointCloudPreview(cloud);
+            if (complete) previewCompletedCloud(cloud, false);
         }
         return;
     }
@@ -1562,10 +1598,7 @@ void MainWindow::publishTaskOutputs(bool complete) {
         }
         if (complete) {
             const QString merged = QDir(taskOutputDirectory_).filePath(QStringLiteral("rotary_icp_merged.ply"));
-            if (QFileInfo(merged).isFile()) {
-                meshPage_->setFusedPointCloud(merged);
-                showPointCloudPreview(merged);
-            }
+            if (QFileInfo(merged).isFile()) previewCompletedCloud(merged, true);
         } else {
             const QString partial = QDir(taskOutputDirectory_).filePath(QStringLiteral("rotary_icp_partial.ply"));
             if (QFileInfo(partial).isFile()) appendLog(QStringLiteral("检测到部分融合点云，仅供诊断：") + partial);
@@ -1581,6 +1614,11 @@ void MainWindow::updateGroupStatus(int groupNumber, int column, const QString& s
 }
 
 void MainWindow::closeEvent(QCloseEvent* event) {
+    if (cleanupPending_) {
+        statusBar()->showMessage(QStringLiteral("正在保存清理结果，请稍候。"));
+        event->ignore();
+        return;
+    }
     if (taskKind_ != TaskKind::None || pendingTaskStart_) {
         QMessageBox::information(this, QStringLiteral("任务仍在运行"),
             QStringLiteral("请等待任务结束，或先请求停止后再关闭工作台，以免中断设备收尾。"));
@@ -1985,6 +2023,65 @@ void MainWindow::showPointCloudPreview(const QString& filePath) {
     ui_->mainPages->setCurrentWidget(pointCloudPreview_);
     pointCloudPreview_->openPointCloud(filePath);
     appendLog(QStringLiteral("已打开点云预览：") + filePath);
+}
+
+void MainWindow::previewCompletedCloud(const QString& path, bool merged) {
+    if (!parameterAutoCleanupCheck_->isChecked()) {
+        if (merged) meshPage_->setFusedPointCloud(path);
+        showPointCloudPreview(path);
+        return;
+    }
+    // A single empty-platform scan represents one pose. Use geometric cleanup
+    // on merged scans, which can contain the platform from several poses.
+    const auto reference = merged ? QString() : parameterEmptyReferenceEdit_->text().trimmed();
+    cleanupPending_ = true;
+    appendLog(QStringLiteral("正在自动去背景与转台。"));
+    cleanupWatcher_ = new QFutureWatcher<CleanupExport>(this);
+    connect(cleanupWatcher_, &QFutureWatcher<CleanupExport>::finished, this, [this, path, merged] {
+        const auto result = cleanupWatcher_->result();
+        cleanupWatcher_->deleteLater();
+        cleanupWatcher_ = nullptr;
+        cleanupPending_ = false;
+        const auto display = result.path.isEmpty() ? path : result.path;
+        if (merged) meshPage_->setFusedPointCloud(display);
+        showPointCloudPreview(display);
+        if (result.error.isEmpty()) {
+            appendLog(QStringLiteral("自动清理完成，%1 点中保留 %2 点（空台 %3 点，底面及下方 %4 点已去除）。")
+                .arg(result.inputPoints).arg(result.keptPoints).arg(result.referenceRemoved).arg(result.supportRemoved));
+        } else {
+            appendLog(QStringLiteral("自动清理未完成，已显示原始点云：") + result.error);
+        }
+        ui_->taskProgressBar->setFormat(QStringLiteral("完成"));
+        ui_->queueStatusLabel->setText(QStringLiteral("队列：空闲  |  已完成"));
+        updateTaskControls();
+    });
+    cleanupWatcher_->setFuture(QtConcurrent::run([path, reference] {
+        CleanupExport output;
+        try {
+            const QFileInfo source(path);
+            const QFileInfo emptyFile(reference);
+            if (!reference.isEmpty() && source.canonicalFilePath() == emptyFile.canonicalFilePath())
+                throw std::runtime_error("The input cloud and empty reference must be different files.");
+            const auto empty = reference.isEmpty() ? PointCloudGroupData{} : loadPlyPointCloud(reference);
+            const auto cleaned = cleanPointCloud(loadPlyPointCloud(path), empty, {});
+            const QDir folder(source.absolutePath());
+            const QString prefix = source.completeBaseName() + QStringLiteral("_cleaned");
+            QString destination = folder.filePath(prefix + QStringLiteral(".ply"));
+            for (int suffix = 2; QFileInfo::exists(destination) || QFileInfo(destination).isSymLink(); ++suffix)
+                destination = folder.filePath(prefix + QStringLiteral("_%1.ply").arg(suffix));
+            saveCleanedPointCloud(destination, cleaned.kept);
+            output.path = destination;
+            output.inputPoints = cleaned.inputPoints;
+            output.keptPoints = cleaned.kept.points.size();
+            output.referenceRemoved = cleaned.referenceRemoved;
+            output.supportRemoved = cleaned.supportRemoved;
+        } catch (const std::exception& error) {
+            output.error = QString::fromUtf8(error.what());
+        } catch (...) {
+            output.error = QStringLiteral("点云清理失败");
+        }
+        return output;
+    }));
 }
 
 void MainWindow::refreshLivePointCloud(const QString& path) {

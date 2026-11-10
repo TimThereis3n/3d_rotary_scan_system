@@ -121,6 +121,7 @@ add_executable(reconstruction_gui
     point_cloud_viewer.h
     point_cloud_data.cpp
     point_cloud_data.h
+    cloud_cleanup.cpp cloud_cleanup.h
     mesh_processing.cpp mesh_processing.h
     mesh_page.cpp mesh_page.h)
 
@@ -182,6 +183,16 @@ endif()
 
 include(CTest)
 if(BUILD_TESTING)
+    add_executable(cloud_cleanup_test cloud_cleanup_test.cpp cloud_cleanup.cpp cloud_cleanup.h
+        point_cloud_data.cpp point_cloud_data.h)
+    target_link_libraries(cloud_cleanup_test PRIVATE Qt6::Widgets gui_point_cloud_dependencies)
+    if(MSVC)
+        target_compile_options(cloud_cleanup_test PRIVATE /W4 /permissive- /utf-8)
+    endif()
+    copy_gui_pcl_runtime(cloud_cleanup_test)
+    add_test(NAME cloud_cleanup_test COMMAND cloud_cleanup_test)
+    set_tests_properties(cloud_cleanup_test PROPERTIES TIMEOUT 90 LABELS "cli")
+
     add_executable(manual_alignment_test manual_alignment_test.cpp
         manual_alignment.cpp manual_alignment.h manual_alignment_page.cpp manual_alignment_page.h
         point_cloud_data.cpp point_cloud_data.h point_cloud_viewer.cpp point_cloud_viewer.h)

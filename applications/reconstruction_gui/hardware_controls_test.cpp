@@ -48,6 +48,21 @@ template <typename Predicate> bool waitFor(Predicate ready) {
     return ready();
 }
 #ifdef _WIN32
+void writeMockCleanupScene(const QString& path) {
+    check(QDir().mkpath(QFileInfo(path).absolutePath()), "mock cleanup output directory");
+    QFile file(path);
+    check(file.open(QIODevice::WriteOnly), "mock cleanup cloud");
+    QByteArray contents("ply\nformat ascii 1.0\nelement vertex 1802\n"
+                        "property float x\nproperty float y\nproperty float z\nend_header\n");
+    for (int x = -20; x <= 20; ++x)
+        for (int z = 360; z <= 400; ++z)
+            contents += QByteArray::number(x)+" 40 "+QByteArray::number(z)+'\n';
+    for (int x = -5; x <= 5; ++x)
+        for (int z = 375; z <= 385; ++z)
+            contents += QByteArray::number(x)+" 15 "+QByteArray::number(z)+'\n';
+    check(file.write(contents) == contents.size(), "write mock cleanup points");
+}
+
 // Runs only in an explicitly intercepted test child, never in a scan executable.
 int simulateStorageBackend() {
     const QStringList arguments = QCoreApplication::arguments();
@@ -62,6 +77,9 @@ int simulateStorageBackend() {
         QFile record(QDir(qEnvironmentVariable("RECON_GUI_STORAGE_TEST")).filePath(QStringLiteral("multiview.json")));
         check(record.open(QIODevice::WriteOnly),"mock multiview record");
         check(record.write(QJsonDocument(QJsonObject{{QStringLiteral("arguments"),QJsonArray::fromStringList(arguments)}}).toJson())>0,"mock multiview arguments");
+        writeMockCleanupScene(QDir(output).filePath(QStringLiteral("rotary_icp_merged.ply")));
+        if (arguments.contains(QStringLiteral("--t16-visibility")))
+            writeMockCleanupScene(QDir(output).filePath(QStringLiteral("rotary_icp_merged_cleaned.ply")));
         return 0;
     }
     const QString stage = reconstruct ? QStringLiteral("reconstruct") : QStringLiteral("capture");
@@ -85,6 +103,9 @@ int simulateStorageBackend() {
         }
     } else {
         check(gui_task_paths::containsCompleteCapture(directory), "mock reconstruction reads captured images");
+        if (qEnvironmentVariable("RECON_GUI_STORAGE_TEST_FAIL") != QStringLiteral("reconstruct"))
+            writeMockCleanupScene(QDir(output).filePath(
+                QStringLiteral("group_pointclouds/%1_single_frame_postprocessed.ply").arg(group)));
         if (arguments.contains(QStringLiteral("--save-group-images"))) {
             const QString saved = QDir(output).filePath(QStringLiteral("group_images/") + group);
             check(QDir().mkpath(saved), "mock saved images directory");
@@ -119,8 +140,14 @@ void checkSingleViewStorage() {
     auto* rebuildInput = window.findChild<QLineEdit*>("rebuildGroupInputEdit");
     auto* rebuildOutput = window.findChild<QLineEdit*>("rebuildGroupOutputEdit");
     auto* rebuild = window.findChild<QPushButton*>("rebuildGroupButton");
+    auto* cleanup = window.findChild<QCheckBox*>("parameterAutoCleanupCheck");
+    auto* reference = window.findChild<QLineEdit*>("parameterEmptyReferenceEdit");
+    auto* preview = window.findChild<PointCloudPreviewDialog*>();
+    auto* previewPath = preview ? preview->findChild<QLineEdit*>("filePathEdit") : nullptr;
     check(retain && captureOutput && capture && rebuildInput && rebuildOutput && rebuild,
           "single-view storage controls");
+    check(cleanup && cleanup->isChecked() && reference && previewPath,
+          "automatic cleanup is on by default");
     const auto readRecord = [&](const QString& stage) {
         QFile file(fixture.filePath(stage + QStringLiteral(".json")));
         check(file.open(QIODevice::ReadOnly), "read intercepted backend record");
@@ -140,6 +167,13 @@ void checkSingleViewStorage() {
             const auto recordedCapture = readRecord(QStringLiteral("capture"));
             const QString input = recordedCapture.value(QStringLiteral("input")).toString();
             const QString saved = QDir(output).filePath(QStringLiteral("group_images"));
+            const auto cloud = QDir(output).filePath(QStringLiteral("group_pointclouds/group_1_single_frame_postprocessed"));
+            check(QFileInfo::exists(cloud+QStringLiteral("_cleaned.ply")) == failure.isEmpty(),
+                  "only successful reconstructions produce a cleaned cloud");
+            if (failure.isEmpty())
+                check(QFileInfo::exists(cloud+QStringLiteral(".ply")) &&
+                      previewPath->text() == cloud+QStringLiteral("_cleaned.ply"),
+                      "default cleanup previews the derivative and retains the original");
             if (keep) {
                 check(QDir::cleanPath(input) == QDir::cleanPath(saved) &&
                           gui_task_paths::containsCompleteCapture(QDir(saved).filePath(QStringLiteral("group_1"))),
@@ -162,12 +196,22 @@ void checkSingleViewStorage() {
     for (bool keep : {false, true}) {
         const QString output = fixture.filePath(QStringLiteral("rebuild_%1").arg(keep));
         retain->setChecked(keep);
+        cleanup->setChecked(keep);
         rebuildInput->setText(original);
         rebuildOutput->setText(output);
         rebuild->click();
         check(waitFor([&] { return rebuild->isEnabled() && process->state() == QProcess::NotRunning; }),
               "intercepted existing-image reconstruction finishes");
         const auto arguments = readRecord(QStringLiteral("reconstruct")).value(QStringLiteral("arguments")).toArray();
+        int groupOption = -1;
+        for (int i = 0; i+1 < arguments.size(); ++i)
+            if (arguments[i].toString() == QStringLiteral("--group")) groupOption = i;
+        check(groupOption >= 0, "mock reconstruction group name");
+        const auto cloud = QDir(output).filePath(QStringLiteral("group_pointclouds/%1_single_frame_postprocessed")
+            .arg(arguments.at(groupOption+1).toString()));
+        check(QFileInfo::exists(cloud+QStringLiteral(".ply")) &&
+              QFileInfo::exists(cloud+QStringLiteral("_cleaned.ply")) == keep,
+              "cleanup switch controls derivative export");
         check(arguments.contains(QStringLiteral("--no-save-group-images")) &&
                   !arguments.contains(QStringLiteral("--save-group-images")),
               "existing-image reconstruction never copies source images for either checkbox state");
@@ -183,6 +227,16 @@ void checkSingleViewStorage() {
         check(index>=0 && args.at(index+1).toString()==QStringLiteral("t16-gc5"),"multiview selects T16");
         check(args.contains(QStringLiteral("--no-multiview-filter")),"ordinary merge is default");
     };
+    reference->setText(fixture.filePath(QStringLiteral("missing_empty_reference.ply")));
+    const auto fallbackOutput = fixture.filePath(QStringLiteral("cleanup_fallback"));
+    rebuildOutput->setText(fallbackOutput);
+    waitTask(rebuild);
+    const auto fallbackCloud = QDir(fallbackOutput).filePath(
+        QStringLiteral("group_pointclouds/group_1_single_frame_postprocessed"));
+    check(QFileInfo::exists(fallbackCloud+QStringLiteral(".ply")) &&
+          !QFileInfo::exists(fallbackCloud+QStringLiteral("_cleaned.ply")) &&
+          previewPath->text() == fallbackCloud+QStringLiteral(".ply"),
+          "invalid empty reference keeps the original reconstruction available in preview");
     for(const auto& buttonName:{"rotaryCaptureButton","demoScanButton"}) {
         window.findChild<QLineEdit*>("rotaryCaptureOutputEdit")->setText(fixture.filePath(QString::fromLatin1(buttonName)));
         waitTask(window.findChild<QPushButton*>(buttonName));
@@ -194,12 +248,18 @@ void checkSingleViewStorage() {
     const auto multiInput=fixture.filePath(QStringLiteral("multi_input"));
     check(QDir().mkpath(multiInput+QStringLiteral("/group_001")) && QDir().mkpath(multiInput+QStringLiteral("/group_002")),"mock rotary input");
     window.findChild<QLineEdit*>("rotaryRebuildInputEdit")->setText(multiInput);
-    window.findChild<QLineEdit*>("rotaryRebuildOutputEdit")->setText(fixture.filePath(QStringLiteral("multi_output")));
     auto* visibility=window.findChild<QCheckBox*>("parameterT16VisibilityCheck");
     check(visibility && !visibility->isChecked(),"visibility filtering is optional and off by default");
     for(bool enabled:{false,true}) {
         visibility->setChecked(enabled);
+        const auto output = fixture.filePath(QStringLiteral("multi_output_%1").arg(enabled));
+        window.findChild<QLineEdit*>("rotaryRebuildOutputEdit")->setText(output);
         waitTask(window.findChild<QPushButton*>("rotaryRebuildButton"));
+        const auto mergedCleaned = QDir(output).filePath(enabled ?
+            QStringLiteral("rotary_icp_merged_cleaned_2.ply") :
+            QStringLiteral("rotary_icp_merged_cleaned.ply"));
+        check(QFileInfo::exists(mergedCleaned) && previewPath->text() == mergedCleaned,
+              "merged cleanup ignores the single-view reference and preserves existing cleaned outputs");
         auto args=readRecord(QStringLiteral("multiview")).value(QStringLiteral("arguments")).toArray();checkT16(args);
         check(args.contains(QStringLiteral("--t16-visibility"))==enabled,"offline visibility selection is forwarded");
         window.findChild<QLineEdit*>("rotaryCaptureReconstructOutputEdit")->setText(fixture.filePath(QStringLiteral("online_%1").arg(enabled)));

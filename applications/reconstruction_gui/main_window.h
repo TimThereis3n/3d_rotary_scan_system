@@ -11,6 +11,8 @@ namespace gui_task_paths { struct SingleCaptureStorage; }
 #include "hardware_protocol.h"
 
 class PointCloudPreviewDialog;
+struct CleanupExport;
+template<class T> class QFutureWatcher;
 class MeshPage;
 class LedCurrentDialog;
 
@@ -56,6 +58,7 @@ private:
     void waitForHardwareRelease(int attemptsLeft);
     void updateTaskControls();
     void publishTaskOutputs(bool complete);
+    void previewCompletedCloud(const QString& path, bool merged);
     void refreshLivePointCloud(const QString& path);
     void updateGroupStatus(int groupNumber, int column, const QString& status);
     void chooseDirectory(const QString& title, class QLineEdit* target);
@@ -84,6 +87,8 @@ void updateScanSchedule();
 
     Ui::MainWindow* ui_ = nullptr;
     PointCloudPreviewDialog* pointCloudPreview_ = nullptr;
+    QFutureWatcher<CleanupExport>* cleanupWatcher_ = nullptr;
+    bool cleanupPending_ = false;
     MeshPage* meshPage_ = nullptr;
 LedCurrentDialog* ledCurrentDialog_ = nullptr;
     QWidget* parameterPage_ = nullptr;
@@ -110,6 +115,8 @@ LedCurrentDialog* ledCurrentDialog_ = nullptr;
     QComboBox* parameterRegistrationModeCombo_ = nullptr;
     QCheckBox* parameterFusionStatisticalFilterCheck_ = nullptr;
     QCheckBox* parameterT16VisibilityCheck_ = nullptr;
+    QCheckBox* parameterAutoCleanupCheck_ = nullptr;
+    class QLineEdit* parameterEmptyReferenceEdit_ = nullptr;
     QHash<QString, class QLabel*> parameterCurrentLabels_;
     QHash<QString, class QLabel*> parameterFeedbackLabels_;
     QHash<int, QString> groupPointCloudPaths_;
