@@ -13,10 +13,10 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFutureWatcher>
-#include <QHBoxLayout>
 #include <QLabel>
 #include <QPushButton>
 #include <QStringList>
+#include <QTimer>
 #include <QVBoxLayout>
 #include <QtConcurrentRun>
 #include <QtMath>
@@ -66,7 +66,7 @@ QString fitSurface(const QVector<QVector<QVector3D>>& groups, bool sphere) {
         Eigen::Index dominant = 0;
         normal.cwiseAbs().maxCoeff(&dominant);
         if (normal[dominant] < 0) normal = -normal;
-        return QStringLiteral("平面拟合（%1 点）    RMSE：%2 mm    法向量：(%3, %4, %5)")
+        return QStringLiteral("平面拟合（%1 点）\nRMSE：%2 mm\n法向量：(%3, %4, %5)")
             .arg(count).arg(std::sqrt(qMax(0.0, variance[0])), 0, 'f', 3)
             .arg(normal.x(), 0, 'f', 4).arg(normal.y(), 0, 'f', 4).arg(normal.z(), 0, 'f', 4);
     }
@@ -131,7 +131,7 @@ QString fitSurface(const QVector<QVector<QVector3D>>& groups, bool sphere) {
 
     const Eigen::Vector3d center = mean + scale * model.head<3>();
     const double radius = scale * model[3];
-    return QStringLiteral("球面拟合（%1 点）    RMSE：%2 mm    直径：%3 mm    半径：%4 mm    球心：%5")
+    return QStringLiteral("球面拟合（%1 点）\nRMSE：%2 mm\n直径：%3 mm\n半径：%4 mm\n球心：%5")
         .arg(count).arg(scale * std::sqrt(error), 0, 'f', 3)
         .arg(2.0 * radius, 0, 'f', 3).arg(radius, 0, 'f', 3)
         .arg(dimensions(center.x(), center.y(), center.z()));
@@ -140,10 +140,10 @@ QString fitSurface(const QVector<QVector<QVector3D>>& groups, bool sphere) {
 
 MeasurementPage::MeasurementPage(PointCloudPreviewDialog* preview) : QWidget(preview), preview_(preview) {
     setObjectName(QStringLiteral("measurementPanel"));
+    setFixedWidth(220);
     auto* layout = new QVBoxLayout(this);
-    layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(4);
-    auto* tools = new QHBoxLayout;
+    layout->setContentsMargins(6, 0, 0, 0);
+    layout->setSpacing(6);
     latest_ = new QPushButton(QStringLiteral("使用最新重建"), this);
     latest_->setObjectName(QStringLiteral("measurementLatestButton"));
     latest_->setEnabled(false);
@@ -167,16 +167,8 @@ MeasurementPage::MeasurementPage(PointCloudPreviewDialog* preview) : QWidget(pre
     saveEdited_ = new QPushButton(QStringLiteral("另存编辑后 PLY…"), this);
     saveEdited_->setObjectName(QStringLiteral("pointCloudSaveEditedButton"));
     for (auto* button : {latest_, fit_, undo_, clear_, copy_, undoDelete_, saveEdited_}) button->setAutoDefault(false);
-    tools->addWidget(latest_);
-    tools->addWidget(mode_);
-    tools->addWidget(fit_);
-    tools->addWidget(undo_);
-    tools->addWidget(clear_);
-    tools->addWidget(copy_);
-    tools->addWidget(undoDelete_);
-    tools->addWidget(saveEdited_);
-    tools->addStretch();
-    layout->addLayout(tools);
+    layout->addWidget(mode_);
+    for (auto* button : {fit_, undo_, clear_, copy_, undoDelete_, saveEdited_, latest_}) layout->addWidget(button);
 
     bounds_ = new QLabel(this);
     bounds_->setObjectName(QStringLiteral("measurementBoundsLabel"));
@@ -189,11 +181,15 @@ MeasurementPage::MeasurementPage(PointCloudPreviewDialog* preview) : QWidget(pre
         label->setWordWrap(true);
         layout->addWidget(label);
     }
+    layout->addStretch(1);
 
     auto* viewer = preview_->viewer();
     connect(preview_, &PointCloudPreviewDialog::toolPanelToggled, this, [this](bool expanded) {
         expanded_ = expanded;
         clearPoints();
+        if (expanded) QTimer::singleShot(0, this, [this] {
+            if (expanded_ && isVisible()) mode_->showPopup();
+        });
     });
     connect(viewer, &PointCloudViewer::pointPicked, this, &MeasurementPage::addPoint);
     connect(viewer, &PointCloudViewer::visibleCloudChanged, this, &MeasurementPage::clearPoints);
@@ -288,7 +284,7 @@ void MeasurementPage::updateResult() {
     const auto count = viewer->visiblePointCount();
     if (count) {
         const Eigen::Vector3d size = position(viewer->maximum()) - position(viewer->minimum());
-        bounds_->setText(QStringLiteral("轴向尺寸（%1 点）：%2").arg(count).arg(dimensions(size.x(), size.y(), size.z())));
+        bounds_->setText(QStringLiteral("轴向尺寸（%1 点）\n%2").arg(count).arg(dimensions(size.x(), size.y(), size.z())));
     } else {
         bounds_->setText(QStringLiteral("轴向尺寸：打开点云后显示"));
     }
@@ -349,7 +345,7 @@ void MeasurementPage::updateResult() {
         const auto& p = points_[i];
         coordinates.append(QStringLiteral("%1 · %2").arg(i+1).arg(dimensions(p.x(), p.y(), p.z())));
     }
-    coordinates_->setText(coordinates.join(QStringLiteral("    |    ")));
+    coordinates_->setText(coordinates.join(QLatin1Char('\n')));
     coordinates_->setVisible(!points_.isEmpty());
     viewer->setLandmarks(points_, {}, true);
     undo_->setEnabled(!points_.isEmpty());

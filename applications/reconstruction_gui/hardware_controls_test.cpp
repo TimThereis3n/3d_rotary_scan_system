@@ -6,6 +6,7 @@
 #include "point_cloud_preview.h"
 #include "point_cloud_viewer.h"
 #include "task_paths.h"
+#include <QAbstractItemView>
 #include <QApplication>
 #include <QAction>
 #include <QCheckBox>
@@ -810,6 +811,9 @@ int main(int argc, char *argv[]) {
             window.resize(argc >= 5 ? QString::fromLocal8Bit(argv[4]).toInt() : 1360,
                           argc >= 6 ? QString::fromLocal8Bit(argv[5]).toInt() : 900);
             window.showPointCloudPreview(QString::fromLocal8Bit(argv[3]));
+            window.show();
+            check(waitFor([&] { return viewer->pointCount() > 0 && viewer->renderingReady(); }),
+                  "embedded point cloud loads and initializes OpenGL in the main window");
             const QString tool = argc >= 7 ? QString::fromLocal8Bit(argv[6]) : QString();
             if (!tool.isEmpty()) {
                 check(tool == QStringLiteral("plane") || tool == QStringLiteral("sphere"),
@@ -818,14 +822,20 @@ int main(int argc, char *argv[]) {
                     ? QStringLiteral("球面拟合") : QStringLiteral("平面拟合"));
                 check(modeIndex >= 0, "requested screenshot tool exists");
                 previewTools->click();
+                check(waitFor([&] { return measureMode->view()->isVisible(); }), "clicking measurement opens the dropdown");
+                measureMode->hidePopup();
                 measureMode->setCurrentIndex(modeIndex);
             }
-            window.show();
-            check(waitFor([&] { return viewer->pointCount() > 0 && viewer->renderingReady(); }),
-                  "embedded point cloud loads and initializes OpenGL in the main window");
             if (measureFit->isVisible()) {
+                check(measurement->mapTo(previewPage, QPoint()).x() >=
+                          viewer->mapTo(previewPage, QPoint(viewer->width(), 0)).x() &&
+                          measureMode->isVisible(),
+                      "measurement dropdown sits to the right of the cloud view");
                 measureFit->click();
                 check(waitFor([&] { return measureCopy->isEnabled(); }), "real PLY fit produces a result");
+                check(waitFor([&] { return measureResult->height() >= measureResult->heightForWidth(measureResult->width()) &&
+                                          measureBounds->height() >= measureBounds->heightForWidth(measureBounds->width()); }),
+                      "sidebar shows all wrapped measurement lines");
                 std::cout << measureResult->text().toUtf8().constData() << '\n';
             }
             check(viewer->isVisible() && !viewer->grabFramebuffer().isNull(),

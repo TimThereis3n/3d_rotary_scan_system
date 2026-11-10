@@ -8,6 +8,7 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFutureWatcher>
+#include <QHBoxLayout>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QSlider>
@@ -97,12 +98,18 @@ void PointCloudPreviewDialog::setToolPanel(QWidget* panel) {
     toggle->setArrowType(Qt::RightArrow);
     toggle->setCheckable(true);
     ui_->fileLayout->addWidget(toggle);
-    ui_->rootLayout->insertWidget(ui_->rootLayout->indexOf(ui_->fileInfoLabel), panel);
+    const int viewerIndex = ui_->rootLayout->indexOf(ui_->viewerFrame);
+    delete ui_->rootLayout->takeAt(viewerIndex);
+    auto* viewerRow = new QHBoxLayout;
+    viewerRow->addWidget(ui_->viewerFrame, 1);
+    viewerRow->addWidget(panel);
+    ui_->rootLayout->insertLayout(viewerIndex, viewerRow, 1);
     ui_->viewerFrame->setMinimumHeight(320);
     panel->hide();
     connect(toggle, &QToolButton::toggled, this, [this, toggle, panel](bool expanded) {
         toggle->setArrowType(expanded ? Qt::DownArrow : Qt::RightArrow);
         panel->setVisible(expanded);
+        ui_->rootLayout->activate();
         emit toolPanelToggled(expanded);
     });
 }
