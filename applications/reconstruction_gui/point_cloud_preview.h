@@ -21,7 +21,11 @@ public:
 
     void openPointCloud(const QString& path);
     void refreshPointCloud(const QString& path);
+    void setToolPanel(QWidget* panel);
     PointCloudViewer* viewer() const { return viewer_; }
+
+signals:
+    void toolPanelToggled(bool expanded);
 
 public slots:
     void reject() override;

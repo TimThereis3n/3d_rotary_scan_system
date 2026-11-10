@@ -156,8 +156,8 @@ ui_->setupUi(this);
     // Escape Qt's mnemonic marker so the tab displays one literal ampersand.
     ui_->mainPages->addTab(meshPage_, QStringLiteral("网格化&&填充"));
     ui_->mainPages->addTab(new ManualAlignmentPage(ui_->mainPages), QStringLiteral("手动特征对齐"));
-    measurementPage_ = new MeasurementPage(ui_->mainPages);
-    ui_->mainPages->addTab(measurementPage_, QStringLiteral("测量"));
+    measurementPage_ = new MeasurementPage(pointCloudPreview_);
+    pointCloudPreview_->setToolPanel(measurementPage_);
     ledCurrentDialog_ = new LedCurrentDialog(this);
     ui_->hardwarePageLayout->setColumnStretch(0, 39);
     ui_->hardwarePageLayout->setColumnStretch(1, 23);

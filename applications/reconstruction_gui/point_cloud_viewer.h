@@ -4,6 +4,7 @@
 #include <QOpenGLFunctions>
 #include <QOpenGLShaderProgram>
 #include <QOpenGLWidget>
+#include <QHash>
 #include <QPoint>
 #include <QSet>
 #include <QString>
@@ -41,12 +42,18 @@ public:
     void setPresetView(int view);
     qsizetype pointCount() const;
     qsizetype visiblePointCount() const;
+    QVector<QVector<QVector3D>> visiblePointGroups() const;
     qsizetype displayedPointCount() const;
     QString renderingError() const;
     bool renderingReady() const;
     QVector3D minimum() const;
     QVector3D maximum() const;
     void setPickingEnabled(bool enabled);
+    void setPointRemovalEnabled(bool enabled);
+    bool hasSingleVisibleGroup() const;
+    bool canUndoPointRemoval() const;
+    void undoPointRemoval();
+    PointCloudGroupData editedVisibleCloud() const;
     void setLandmarks(const QVector<QVector3D>& points, const QVector<int>& numbers, bool connectPoints = false);
     qsizetype landmarkCount() const { return landmarks_.size(); }
     bool pickPoint(const QPointF& pixel, QVector3D& point) const;
@@ -68,6 +75,10 @@ protected:
 private:
     struct Vertex { float x, y, z, r, g, b, a; };
     struct Range { int first = 0; int count = 0; };
+    struct RemovedPoint { qsizetype index; QVector3D point; quint32 color; };
+    qsizetype pickVertex(const QPointF& pixel) const;
+    void removePointAt(const QPointF& pixel);
+    void refreshEditedCloud();
     void rebuildVertices();
     void cleanupGL();
     void updateBounds();
@@ -94,6 +105,8 @@ private:
     QString renderingError_;
     int colorMode_ = 0;
     bool pickingEnabled_ = false;
+    bool pointRemovalEnabled_ = false;
+    QHash<int, QVector<RemovedPoint>> removedPoints_;
     QVector<QVector3D> landmarks_;
     QVector<int> landmarkNumbers_;
     bool connectLandmarks_ = false;

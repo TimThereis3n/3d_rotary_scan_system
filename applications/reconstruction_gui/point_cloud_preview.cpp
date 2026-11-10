@@ -11,6 +11,7 @@
 #include <QLineEdit>
 #include <QPushButton>
 #include <QSlider>
+#include <QToolButton>
 #include <QtConcurrent/QtConcurrentRun>
 
 #include <exception>
@@ -86,6 +87,24 @@ PointCloudPreviewDialog::PointCloudPreviewDialog(QWidget* parent, bool embedded)
 
 PointCloudPreviewDialog::~PointCloudPreviewDialog() {
     delete ui_;
+}
+
+void PointCloudPreviewDialog::setToolPanel(QWidget* panel) {
+    auto* toggle = new QToolButton(this);
+    toggle->setObjectName(QStringLiteral("pointCloudToolsToggle"));
+    toggle->setText(QStringLiteral("测量 / 编辑"));
+    toggle->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    toggle->setArrowType(Qt::RightArrow);
+    toggle->setCheckable(true);
+    ui_->fileLayout->addWidget(toggle);
+    ui_->rootLayout->insertWidget(ui_->rootLayout->indexOf(ui_->fileInfoLabel), panel);
+    ui_->viewerFrame->setMinimumHeight(320);
+    panel->hide();
+    connect(toggle, &QToolButton::toggled, this, [this, toggle, panel](bool expanded) {
+        toggle->setArrowType(expanded ? Qt::DownArrow : Qt::RightArrow);
+        panel->setVisible(expanded);
+        emit toolPanelToggled(expanded);
+    });
 }
 
 void PointCloudPreviewDialog::reject() {

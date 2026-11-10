@@ -6,17 +6,20 @@
 
 class PointCloudPreviewDialog;
 class QComboBox;
+template <typename T> class QFutureWatcher;
 class QLabel;
 class QPushButton;
 
 class MeasurementPage final : public QWidget {
 public:
-    explicit MeasurementPage(QWidget* parent = nullptr);
+    explicit MeasurementPage(PointCloudPreviewDialog* preview);
     void setLatestPointCloud(const QString& path);
 
 private:
     void addPoint(const QVector3D& point);
     void clearPoints();
+    void fitCloud();
+    void saveEditedCloud();
     void updateResult();
 
     PointCloudPreviewDialog* preview_ = nullptr;
@@ -28,6 +31,12 @@ private:
     QPushButton* undo_ = nullptr;
     QPushButton* clear_ = nullptr;
     QPushButton* copy_ = nullptr;
+    QPushButton* fit_ = nullptr;
+    QPushButton* undoDelete_ = nullptr;
+    QPushButton* saveEdited_ = nullptr;
+    bool expanded_ = false;
+    QFutureWatcher<QString>* fitWatcher_ = nullptr;
+    quint64 cloudRevision_ = 0;
     QString latestPath_;
     QVector<QVector3D> points_;
 };

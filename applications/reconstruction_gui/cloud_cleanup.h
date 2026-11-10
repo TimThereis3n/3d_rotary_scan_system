@@ -21,3 +21,4 @@ struct CloudCleanupResult {
 CloudCleanupResult cleanPointCloud(const PointCloudGroupData& cloud, const PointCloudGroupData& reference,
                                    const CloudCleanupOptions& options);
 void saveCleanedPointCloud(const QString& path, const PointCloudGroupData& cloud);
+void saveEditedPointCloud(const QString& path, const PointCloudGroupData& cloud);

@@ -1,7 +1,9 @@
 #include "cloud_cleanup.h"
 
 #include <Eigen/Eigenvalues>
+#include <QFileInfo>
 #include <QSaveFile>
+#include <QTemporaryFile>
 #include <QtEndian>
 #include <algorithm>
 #include <cmath>
@@ -285,11 +287,10 @@ CloudCleanupResult cleanPointCloud(const PointCloudGroupData& cloud, const Point
     return result;
 }
 
-void saveCleanedPointCloud(const QString& path, const PointCloudGroupData& cloud) {
+namespace {
+void writePointCloud(QFileDevice& file, const PointCloudGroupData& cloud) {
     if (cloud.points.isEmpty() || (cloud.hasColor && cloud.colors.size() != cloud.points.size()))
-        throw std::runtime_error("Empty or invalid cleanup result");
-    QSaveFile file(path);
-    if (!file.open(QIODevice::WriteOnly)) throw std::runtime_error(file.errorString().toStdString());
+        throw std::runtime_error("Empty or invalid point cloud");
     auto write = [&file](const QByteArray& data) {
         if (file.write(data) != data.size()) throw std::runtime_error(file.errorString().toStdString());
     };
@@ -322,5 +323,20 @@ void saveCleanedPointCloud(const QString& path, const PointCloudGroupData& cloud
         }
         write(data);
     }
+}
+}
+
+void saveCleanedPointCloud(const QString& path, const PointCloudGroupData& cloud) {
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly)) throw std::runtime_error(file.errorString().toStdString());
+    writePointCloud(file, cloud);
     if (!file.commit()) throw std::runtime_error(file.errorString().toStdString());
+}
+
+void saveEditedPointCloud(const QString& path, const PointCloudGroupData& cloud) {
+    QTemporaryFile file(QFileInfo(path).absolutePath() + QStringLiteral("/.point-cloud-XXXXXX"));
+    if (!file.open()) throw std::runtime_error(file.errorString().toStdString());
+    writePointCloud(file, cloud);
+    if (!file.flush() || !file.rename(path)) throw std::runtime_error(file.errorString().toStdString());
+    file.setAutoRemove(false);
 }

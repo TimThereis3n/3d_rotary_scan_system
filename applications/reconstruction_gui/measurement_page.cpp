@@ -1,21 +1,34 @@
 #include "measurement_page.h"
+#include "cloud_cleanup.h"
 #include "point_cloud_preview.h"
 #include "point_cloud_viewer.h"
 
+#include <Eigen/Cholesky>
+#include <Eigen/Eigenvalues>
 #include <Eigen/Geometry>
 #include <QApplication>
 #include <QClipboard>
 #include <QComboBox>
+#include <QDir>
+#include <QFileDialog>
 #include <QFileInfo>
+#include <QFutureWatcher>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPushButton>
 #include <QStringList>
 #include <QVBoxLayout>
+#include <QtConcurrentRun>
 #include <QtMath>
 #include <cmath>
+#include <exception>
 
 namespace {
+constexpr int kPlaneFit = 4;
+constexpr int kSphereFit = 5;
+constexpr int kDeletePoint = 6;
+constexpr double kRankTolerance = 1e-12;
+
 QString dimensions(double x, double y, double z) {
     return QStringLiteral("X %1   Y %2   Z %3 mm").arg(x, 0, 'f', 3).arg(y, 0, 'f', 3).arg(z, 0, 'f', 3);
 }
@@ -23,11 +36,113 @@ QString dimensions(double x, double y, double z) {
 Eigen::Vector3d position(const QVector3D& point) {
     return {point.x(), point.y(), point.z()};
 }
+
+QString fitSurface(const QVector<QVector<QVector3D>>& groups, bool sphere) {
+    Eigen::Vector3d mean = Eigen::Vector3d::Zero();
+    qsizetype count = 0;
+    for (const auto& group : groups) {
+        count += group.size();
+        for (const auto& point : group) mean += position(point);
+    }
+    if (count < (sphere ? 4 : 3)) return {};
+    mean /= double(count);
+
+    Eigen::Matrix3d covariance = Eigen::Matrix3d::Zero();
+    Eigen::Vector3d sphereMoment = Eigen::Vector3d::Zero();
+    for (const auto& group : groups) {
+        for (const auto& point : group) {
+            const Eigen::Vector3d delta = position(point) - mean;
+            covariance += delta * delta.transpose();
+            if (sphere) sphereMoment += delta.squaredNorm() * delta;
+        }
+    }
+    covariance /= double(count);
+    const Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> axes(covariance);
+    if (axes.info() != Eigen::Success) return {};
+    const auto& variance = axes.eigenvalues();
+    if (variance[sphere ? 0 : 1] <= kRankTolerance * variance[2]) return {};
+    if (!sphere) {
+        Eigen::Vector3d normal = axes.eigenvectors().col(0);
+        Eigen::Index dominant = 0;
+        normal.cwiseAbs().maxCoeff(&dominant);
+        if (normal[dominant] < 0) normal = -normal;
+        return QStringLiteral("平面拟合（%1 点）    RMSE：%2 mm    法向量：(%3, %4, %5)")
+            .arg(count).arg(std::sqrt(qMax(0.0, variance[0])), 0, 'f', 3)
+            .arg(normal.x(), 0, 'f', 4).arg(normal.y(), 0, 'f', 4).arg(normal.z(), 0, 'f', 4);
+    }
+
+    // Solve the centered algebraic fit, then minimize radial residuals in scaled coordinates.
+    const double scale = std::sqrt(covariance.trace());
+    Eigen::Vector4d model;
+    model.head<3>() = covariance.ldlt().solve(sphereMoment / (2.0 * double(count) * scale));
+    model[3] = std::sqrt(1.0 + model.head<3>().squaredNorm());
+    const auto radialError = [&](const Eigen::Vector4d& candidate) {
+        double sum = 0.0;
+        for (const auto& group : groups) {
+            for (const auto& point : group) {
+                const double residual = ((position(point) - mean) / scale - candidate.head<3>()).norm()
+                    - candidate[3];
+                sum += residual * residual;
+            }
+        }
+        return sum / double(count);
+    };
+    double error = radialError(model);
+    bool converged = false;
+    for (int iteration = 0; iteration < 25; ++iteration) {
+        Eigen::Matrix4d hessian = Eigen::Matrix4d::Zero();
+        Eigen::Vector4d gradient = Eigen::Vector4d::Zero();
+        for (const auto& group : groups) {
+            for (const auto& point : group) {
+                const Eigen::Vector3d delta = model.head<3>() - (position(point) - mean) / scale;
+                const double distance = delta.norm();
+                Eigen::Vector4d jacobian;
+                jacobian.head<3>() = delta;
+                if (distance > 0.0) jacobian.head<3>() /= distance;
+                jacobian[3] = -1.0;
+                hessian += jacobian * jacobian.transpose();
+                gradient += jacobian * (distance - model[3]);
+            }
+        }
+        const auto solve = hessian.ldlt();
+        if (solve.info() != Eigen::Success || solve.rcond() < kRankTolerance) return {};
+        const Eigen::Vector4d step = solve.solve(-gradient);
+        if (!step.allFinite()) return {};
+        if (step.norm() <= 1e-9) {
+            converged = true;
+            break;
+        }
+        double fraction = 1.0;
+        for (; fraction >= 1.0 / 128.0; fraction *= 0.5) {
+            const Eigen::Vector4d candidate = model + fraction * step;
+            if (candidate[3] <= 0.0) continue;
+            const double candidateError = radialError(candidate);
+            if (candidateError < error) {
+                model = candidate;
+                converged = error - candidateError <= 1e-14 * qMax(1.0, error);
+                error = candidateError;
+                break;
+            }
+        }
+        if (converged) break;
+        if (fraction < 1.0 / 128.0) return {};
+    }
+    if (!converged) return {};
+
+    const Eigen::Vector3d center = mean + scale * model.head<3>();
+    const double radius = scale * model[3];
+    return QStringLiteral("球面拟合（%1 点）    RMSE：%2 mm    直径：%3 mm    半径：%4 mm    球心：%5")
+        .arg(count).arg(scale * std::sqrt(error), 0, 'f', 3)
+        .arg(2.0 * radius, 0, 'f', 3).arg(radius, 0, 'f', 3)
+        .arg(dimensions(center.x(), center.y(), center.z()));
+}
 }
 
-MeasurementPage::MeasurementPage(QWidget* parent) : QWidget(parent) {
-    setObjectName(QStringLiteral("measurementPage"));
+MeasurementPage::MeasurementPage(PointCloudPreviewDialog* preview) : QWidget(preview), preview_(preview) {
+    setObjectName(QStringLiteral("measurementPanel"));
     auto* layout = new QVBoxLayout(this);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(4);
     auto* tools = new QHBoxLayout;
     latest_ = new QPushButton(QStringLiteral("使用最新重建"), this);
     latest_->setObjectName(QStringLiteral("measurementLatestButton"));
@@ -37,16 +152,29 @@ MeasurementPage::MeasurementPage(QWidget* parent) : QWidget(parent) {
     mode_->addItem(QStringLiteral("两点距离"), 2);
     mode_->addItem(QStringLiteral("三点夹角"), 3);
     mode_->addItem(QStringLiteral("点坐标"), 1);
+    mode_->addItem(QStringLiteral("平面拟合"), kPlaneFit);
+    mode_->addItem(QStringLiteral("球面拟合"), kSphereFit);
+    mode_->addItem(QStringLiteral("删除点"), kDeletePoint);
+    fit_ = new QPushButton(QStringLiteral("拟合当前点云"), this);
+    fit_->setObjectName(QStringLiteral("measurementFitButton"));
     undo_ = new QPushButton(QStringLiteral("撤销选点"), this);
     undo_->setObjectName(QStringLiteral("measurementUndoButton"));
     clear_ = new QPushButton(QStringLiteral("清空选点"), this);
     copy_ = new QPushButton(QStringLiteral("复制结果"), this);
     copy_->setObjectName(QStringLiteral("measurementCopyButton"));
+    undoDelete_ = new QPushButton(QStringLiteral("撤销删点"), this);
+    undoDelete_->setObjectName(QStringLiteral("pointCloudUndoDeleteButton"));
+    saveEdited_ = new QPushButton(QStringLiteral("另存编辑后 PLY…"), this);
+    saveEdited_->setObjectName(QStringLiteral("pointCloudSaveEditedButton"));
+    for (auto* button : {latest_, fit_, undo_, clear_, copy_, undoDelete_, saveEdited_}) button->setAutoDefault(false);
     tools->addWidget(latest_);
     tools->addWidget(mode_);
+    tools->addWidget(fit_);
     tools->addWidget(undo_);
     tools->addWidget(clear_);
     tools->addWidget(copy_);
+    tools->addWidget(undoDelete_);
+    tools->addWidget(saveEdited_);
     tools->addStretch();
     layout->addLayout(tools);
 
@@ -62,22 +190,27 @@ MeasurementPage::MeasurementPage(QWidget* parent) : QWidget(parent) {
         layout->addWidget(label);
     }
 
-    preview_ = new PointCloudPreviewDialog(this, true);
-    preview_->setObjectName(QStringLiteral("measurementPreview"));
-    layout->addWidget(preview_, 1);
     auto* viewer = preview_->viewer();
-    viewer->setPickingEnabled(true);
+    connect(preview_, &PointCloudPreviewDialog::toolPanelToggled, this, [this](bool expanded) {
+        expanded_ = expanded;
+        clearPoints();
+    });
     connect(viewer, &PointCloudViewer::pointPicked, this, &MeasurementPage::addPoint);
     connect(viewer, &PointCloudViewer::visibleCloudChanged, this, &MeasurementPage::clearPoints);
     connect(mode_, &QComboBox::currentIndexChanged, this, &MeasurementPage::clearPoints);
     connect(clear_, &QPushButton::clicked, this, &MeasurementPage::clearPoints);
+    connect(fit_, &QPushButton::clicked, this, &MeasurementPage::fitCloud);
+    connect(undoDelete_, &QPushButton::clicked, viewer, &PointCloudViewer::undoPointRemoval);
+    connect(saveEdited_, &QPushButton::clicked, this, &MeasurementPage::saveEditedCloud);
     connect(undo_, &QPushButton::clicked, this, [this] {
         if (points_.isEmpty()) return;
         points_.removeLast();
         updateResult();
     });
     connect(copy_, &QPushButton::clicked, this, [this] {
-        QApplication::clipboard()->setText(result_->text() + QLatin1Char('\n') + coordinates_->text());
+        QString result = result_->text();
+        if (!coordinates_->text().isEmpty()) result += QLatin1Char('\n') + coordinates_->text();
+        QApplication::clipboard()->setText(result);
     });
     connect(latest_, &QPushButton::clicked, this, [this] {
         if (!latestPath_.isEmpty()) preview_->openPointCloud(latestPath_);
@@ -98,8 +231,56 @@ void MeasurementPage::addPoint(const QVector3D& point) {
 }
 
 void MeasurementPage::clearPoints() {
+    ++cloudRevision_;
     points_.clear();
+    result_->clear();
+    copy_->setEnabled(false);
     updateResult();
+}
+
+void MeasurementPage::fitCloud() {
+    auto* watcher = new QFutureWatcher<QString>(this);
+    fitWatcher_ = watcher;
+    const auto revision = cloudRevision_;
+    const bool sphere = mode_->currentData().toInt() == kSphereFit;
+    connect(watcher, &QFutureWatcher<QString>::finished, this, [this, watcher, revision, sphere] {
+        const QString result = watcher->result();
+        watcher->deleteLater();
+        fitWatcher_ = nullptr;
+        if (revision == cloudRevision_) {
+            result_->setText(result.isEmpty()
+                ? (sphere ? QStringLiteral("无法稳定拟合球面，请使用覆盖较广的非共面球面点。")
+                          : QStringLiteral("无法拟合平面，请使用非共线的平面点。"))
+                : result);
+            copy_->setEnabled(!result.isEmpty());
+        }
+        updateResult();
+    });
+    const auto groups = preview_->viewer()->visiblePointGroups();
+    result_->setText(QStringLiteral("正在拟合当前点云…"));
+    copy_->setEnabled(false);
+    updateResult();
+    watcher->setFuture(QtConcurrent::run([groups, sphere] { return fitSurface(groups, sphere); }));
+}
+
+void MeasurementPage::saveEditedCloud() {
+    const auto cloud = preview_->viewer()->editedVisibleCloud();
+    if (cloud.points.isEmpty()) return;
+    auto path = QFileDialog::getSaveFileName(this, QStringLiteral("另存编辑后点云"),
+        QStringLiteral("point_cloud_edited.ply"), QStringLiteral("PLY 点云 (*.ply)"),
+        nullptr, QFileDialog::DontConfirmOverwrite);
+    if (path.isEmpty()) return;
+    if (!path.endsWith(QStringLiteral(".ply"), Qt::CaseInsensitive)) path += QStringLiteral(".ply");
+    if (QFileInfo::exists(path)) {
+        result_->setText(QStringLiteral("文件已存在，请选择新的文件名。"));
+        return;
+    }
+    try {
+        saveEditedPointCloud(path, cloud);
+        result_->setText(QStringLiteral("已另存编辑后点云：%1").arg(QDir::toNativeSeparators(path)));
+    } catch (const std::exception& error) {
+        result_->setText(QStringLiteral("保存失败：%1").arg(QString::fromUtf8(error.what())));
+    }
 }
 
 void MeasurementPage::updateResult() {
@@ -113,6 +294,39 @@ void MeasurementPage::updateResult() {
     }
 
     const int required = mode_->currentData().toInt();
+    const bool fitting = required == kPlaneFit || required == kSphereFit;
+    const bool deleting = required == kDeletePoint;
+    const bool measuring = !fitting && !deleting;
+    const int minimumFitPoints = required == kSphereFit ? 4 : 3;
+    undo_->setVisible(measuring);
+    clear_->setVisible(measuring);
+    copy_->setVisible(!deleting);
+    undoDelete_->setVisible(deleting);
+    saveEdited_->setVisible(deleting);
+    fit_->setVisible(fitting);
+    fit_->setEnabled(fitting && count >= minimumFitPoints && !fitWatcher_);
+    viewer->setPointRemovalEnabled(expanded_ && deleting && viewer->hasSingleVisibleGroup());
+    viewer->setPickingEnabled(expanded_ && (measuring || (deleting && viewer->hasSingleVisibleGroup())));
+    if (!measuring) {
+        if (result_->text().isEmpty()) {
+            if (deleting) {
+                result_->setText(viewer->hasSingleVisibleGroup()
+                    ? QStringLiteral("Shift + 左键删除单点。可撤销或另存为新 PLY。")
+                    : QStringLiteral("请打开 PLY 或切换到单个点云组后删点。"));
+            } else {
+                result_->setText(count >= minimumFitPoints
+                    ? QStringLiteral("拟合当前显示点云组中的全部点。")
+                    : QStringLiteral("请载入点云，拟合至少需要 %1 个点。").arg(minimumFitPoints));
+            }
+        }
+        coordinates_->clear();
+        coordinates_->hide();
+        viewer->setLandmarks({}, {});
+        const bool edited = deleting && viewer->canUndoPointRemoval();
+        undoDelete_->setEnabled(edited);
+        saveEdited_->setEnabled(edited && count > 0);
+        return;
+    }
     const bool complete = points_.size() == required;
     if (complete && required == 2) {
         const Eigen::Vector3d delta = position(points_[1]) - position(points_[0]);
@@ -136,6 +350,7 @@ void MeasurementPage::updateResult() {
         coordinates.append(QStringLiteral("%1 · %2").arg(i+1).arg(dimensions(p.x(), p.y(), p.z())));
     }
     coordinates_->setText(coordinates.join(QStringLiteral("    |    ")));
+    coordinates_->setVisible(!points_.isEmpty());
     viewer->setLandmarks(points_, {}, true);
     undo_->setEnabled(!points_.isEmpty());
     clear_->setEnabled(!points_.isEmpty());

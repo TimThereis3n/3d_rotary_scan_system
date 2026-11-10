@@ -165,14 +165,73 @@ QPointF PointCloudViewer::projectPoint(const QVector3D& point, bool* visible) co
 
 void PointCloudViewer::setPickingEnabled(bool enabled) {
     pickingEnabled_ = enabled;
-    setToolTip(enabled ? QStringLiteral("Shift + 左键选点；左键拖动旋转，右键拖动平移，滚轮缩放。编号标记可透视显示。") : QString());
+    setToolTip(!enabled ? QString() : pointRemovalEnabled_
+        ? QStringLiteral("Shift + 左键删除单点，可在工具区撤销。")
+        : QStringLiteral("Shift + 左键选点；左键拖动旋转，右键拖动平移，滚轮缩放。编号标记可透视显示。"));
 }
+void PointCloudViewer::setPointRemovalEnabled(bool enabled) { pointRemovalEnabled_ = enabled; }
+
+bool PointCloudViewer::hasSingleVisibleGroup() const {
+    return triangles_.isEmpty() && visibleGroups_.size() == 1;
+}
+
+bool PointCloudViewer::canUndoPointRemoval() const {
+    return hasSingleVisibleGroup() && removedPoints_.contains(*visibleGroups_.cbegin());
+}
+
+PointCloudGroupData PointCloudViewer::editedVisibleCloud() const {
+    return canUndoPointRemoval() ? groups_[*visibleGroups_.cbegin()] : PointCloudGroupData{};
+}
+
+void PointCloudViewer::undoPointRemoval() {
+    if (!canUndoPointRemoval()) return;
+    const int groupIndex = *visibleGroups_.cbegin();
+    auto& history = removedPoints_[groupIndex];
+    const RemovedPoint removed = history.takeLast();
+    auto& group = groups_[groupIndex];
+    group.points.insert(removed.index, removed.point);
+    if (group.hasColor) group.colors.insert(removed.index, removed.color);
+    if (history.isEmpty()) removedPoints_.remove(groupIndex);
+    refreshEditedCloud();
+}
+
+void PointCloudViewer::removePointAt(const QPointF& pixel) {
+    if (!hasSingleVisibleGroup()) return;
+    const qsizetype vertex = pickVertex(pixel);
+    if (vertex < 0) return;
+    const int groupIndex = *visibleGroups_.cbegin();
+    auto& group = groups_[groupIndex];
+    if (group.hasColor && group.colors.size() != group.points.size()) return;
+    // Match rebuildVertices' deterministic sampling for the single visible group.
+    const qsizetype index = vertex * group.points.size() / vertices_.size();
+    removedPoints_[groupIndex].append({index, group.points[index], group.hasColor ? group.colors[index] : 0});
+    group.points.removeAt(index);
+    if (group.hasColor) group.colors.removeAt(index);
+    refreshEditedCloud();
+}
+
+void PointCloudViewer::refreshEditedCloud() {
+    updateBounds();
+    rebuildVertices();
+    update();
+    emit visibleCloudChanged();
+    emit viewChanged();
+}
+
 void PointCloudViewer::setLandmarks(const QVector<QVector3D>& points, const QVector<int>& numbers, bool connectPoints) {
     landmarks_ = points; landmarkNumbers_ = numbers; connectLandmarks_ = connectPoints; update();
 }
 
 bool PointCloudViewer::pickPoint(const QPointF& pixel, QVector3D& point) const {
-    if (!triangles_.isEmpty() || !rect().contains(pixel.toPoint())) return false;
+    const qsizetype vertex = pickVertex(pixel);
+    if (vertex < 0) return false;
+    const auto& v = vertices_[vertex];
+    point = QVector3D(v.x, v.y, v.z);
+    return true;
+}
+
+qsizetype PointCloudViewer::pickVertex(const QPointF& pixel) const {
+    if (!triangles_.isEmpty() || !rect().contains(pixel.toPoint())) return -1;
     // Pick only actually displayed points. First find a nearby occupied screen
     // pixel, then use its frontmost point so a hidden back face is not selected.
     const auto mvp = viewProjection();
@@ -187,23 +246,27 @@ bool PointCloudViewer::pickPoint(const QPointF& pixel, QVector3D& point) const {
         const double squared = d.x()*d.x()+d.y()*d.y();
         if (squared <= nearest) { nearest = squared; occupied = p; found = true; }
     }
-    if (!found) return false;
+    if (!found) return -1;
     float depth = 2;
+    qsizetype index = -1;
     const double half = qMax(0.75, double(pointSize_)/2.0);
-    for (const auto& v : vertices_) {
+    for (qsizetype i = 0; i < vertices_.size(); ++i) {
+        const auto& v = vertices_[i];
         const auto c = mvp * QVector4D(v.x, v.y, v.z, 1);
         if (c.w() <= 0 || std::abs(c.z()) > c.w()) continue;
         const QPointF p((c.x()/c.w()+1)*width()/2.0, (1-c.y()/c.w())*height()/2.0);
         if (std::abs(p.x()-occupied.x()) <= half && std::abs(p.y()-occupied.y()) <= half && c.z()/c.w() < depth) {
-            depth = c.z()/c.w(); point = QVector3D(v.x, v.y, v.z);
+            depth = c.z()/c.w();
+            index = i;
         }
     }
-    return depth < 2;
+    return index;
 }
 
 void PointCloudViewer::setGroups(QVector<PointCloudGroupData> groups) {
     triangles_.clear();
     groups_ = std::move(groups);
+    removedPoints_.clear();
     landmarks_.clear(); landmarkNumbers_.clear();
     visibleGroups_.clear();
     if (!groups_.isEmpty()) visibleGroups_.insert(0);
@@ -265,6 +328,13 @@ qsizetype PointCloudViewer::visiblePointCount() const {
     qsizetype total = 0;
     for (int i : visibleGroups_) total += groups_[i].points.size();
     return total;
+}
+QVector<QVector<QVector3D>> PointCloudViewer::visiblePointGroups() const {
+    QVector<QVector<QVector3D>> points;
+    for (int i = 0; i < groups_.size(); ++i) {
+        if (visibleGroups_.contains(i)) points.append(groups_[i].points);
+    }
+    return points;
 }
 qsizetype PointCloudViewer::displayedPointCount() const { return vertices_.size(); }
 QString PointCloudViewer::renderingError() const { return renderingError_; }
@@ -332,8 +402,12 @@ void PointCloudViewer::updateBounds() {
 void PointCloudViewer::mousePressEvent(QMouseEvent* event) {
     lastMouse_ = event->pos();
     if (pickingEnabled_ && event->button() == Qt::LeftButton && (event->modifiers() & Qt::ShiftModifier)) {
-        QVector3D point;
-        if (pickPoint(event->position(), point)) emit pointPicked(point);
+        if (pointRemovalEnabled_) {
+            removePointAt(event->position());
+        } else {
+            QVector3D point;
+            if (pickPoint(event->position(), point)) emit pointPicked(point);
+        }
         event->accept(); return;
     }
     event->accept();

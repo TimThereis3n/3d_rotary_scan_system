@@ -1,6 +1,8 @@
+#include "cloud_cleanup.h"
 #include "led_current_dialog.h"
 #include "main_window.h"
 #include "mesh_page.h"
+#include "point_cloud_data.h"
 #include "point_cloud_preview.h"
 #include "point_cloud_viewer.h"
 #include "task_paths.h"
@@ -32,6 +34,7 @@
 #include <QTabWidget>
 #include <QTemporaryDir>
 #include <QThread>
+#include <QToolButton>
 #include <iostream>
 #include <stdexcept>
 #include <cmath>
@@ -147,12 +150,11 @@ void checkSingleViewStorage() {
     auto* preview = window.findChild<PointCloudPreviewDialog*>("pointCloudPreviewPage");
     auto* previewPath = preview ? preview->findChild<QLineEdit*>("filePathEdit") : nullptr;
     auto* measurementLatest = window.findChild<QPushButton*>("measurementLatestButton");
-    auto* measurementPreview = window.findChild<PointCloudPreviewDialog*>("measurementPreview");
     check(retain && captureOutput && capture && rebuildInput && rebuildOutput && rebuild,
           "single-view storage controls");
     check(cleanup && cleanup->isChecked() && reference && previewPath,
           "automatic cleanup is on by default");
-    check(measurementLatest && !measurementLatest->isEnabled() && measurementPreview,
+    check(measurementLatest && !measurementLatest->isEnabled(),
           "measurement waits for the first reconstruction");
     const auto readRecord = [&](const QString& stage) {
         QFile file(fixture.filePath(stage + QStringLiteral(".json")));
@@ -182,9 +184,8 @@ void checkSingleViewStorage() {
                       "default cleanup previews the derivative and retains the original");
                 check(measurementLatest->isEnabled(), "measurement can load the latest reconstruction");
                 measurementLatest->click();
-                check(waitFor([&] { return measurementPreview->viewer()->visiblePointCount() == 121; }) &&
-                      measurementPreview->findChild<QLineEdit*>("filePathEdit")->text() ==
-                          cloud+QStringLiteral("_cleaned.ply"),
+                check(waitFor([&] { return preview->viewer()->visiblePointCount() == 121; }) &&
+                      previewPath->text() == cloud+QStringLiteral("_cleaned.ply"),
                       "measurement opens the latest cleaned reconstruction");
             }
             if (keep) {
@@ -414,19 +415,19 @@ int main(int argc, char *argv[]) {
         auto *servoWriteStatus = window.findChild<QLabel *>("servoWriteStatus");
         auto *reconstructionWriteStatus = window.findChild<QLabel *>("reconstructionWriteStatus");
         auto *icpWriteStatus = window.findChild<QLabel *>("icpWriteStatus");
-        const int expectedPageCount = 7;
+        const int expectedPageCount = 6;
         check(pages && pages->tabText(5) == QStringLiteral("手动特征对齐"), "manual feature alignment page");
         check(pages && pages->count() == expectedPageCount && pages->tabText(2) == QStringLiteral("参数配置") &&
                   pages->tabText(3) == QStringLiteral("点云预览") && pages->tabText(4) == QStringLiteral("网格化&&填充"),
               "parameter and point cloud pages follow the existing hardware and reconstruction pages");
-        auto* measurement = window.findChild<QWidget*>("measurementPage");
-        check(measurement && pages->widget(6) == measurement && pages->tabText(6) == QStringLiteral("测量"),
-              "measurement has its own tab");
         auto *previewPage = window.findChild<PointCloudPreviewDialog *>("pointCloudPreviewPage");
         auto *viewer = previewPage ? previewPage->findChild<PointCloudViewer *>("pointCloudViewer") : nullptr;
         auto *previewInfo = previewPage ? previewPage->findChild<QLabel *>("fileInfoLabel") : nullptr;
         check(previewPage && viewer && previewInfo && pages->widget(3) == previewPage && !previewPage->isWindow(),
               "point cloud preview is embedded in the main tab widget");
+        auto* measurement = previewPage->findChild<QWidget*>("measurementPanel");
+        auto* previewTools = previewPage->findChild<QToolButton*>("pointCloudToolsToggle");
+        check(measurement && previewTools && measurement->isHidden(), "preview tools start collapsed");
         check(previewPage->findChild<QPushButton *>("closeButton")->isHidden(),
               "embedded preview has no dialog close action");
         check(resultsLayout && resultsLayout->stretch(1) == resultsLayout->stretch(0),
@@ -665,18 +666,20 @@ int main(int argc, char *argv[]) {
         pages->setCurrentWidget(previewPage);
         check(viewer->pointCount() == 3 && !previewPage->isHidden(),
               "switching back to the preview retains the loaded cloud");
-        auto* measurementPreview = measurement->findChild<PointCloudPreviewDialog*>("measurementPreview");
         auto* measureMode = measurement->findChild<QComboBox*>("measurementModeCombo");
         auto* measureResult = measurement->findChild<QLabel*>("measurementResultLabel");
         auto* measureBounds = measurement->findChild<QLabel*>("measurementBoundsLabel");
         auto* measureCoordinates = measurement->findChild<QLabel*>("measurementCoordinatesLabel");
         auto* measureUndo = measurement->findChild<QPushButton*>("measurementUndoButton");
         auto* measureCopy = measurement->findChild<QPushButton*>("measurementCopyButton");
-        check(measurementPreview && measureMode && measureResult && measureBounds && measureCoordinates &&
-              measureUndo && measureCopy, "measurement controls");
-        pages->setCurrentWidget(measurement);
-        auto* measureViewer = measurementPreview->viewer();
-        measurementPreview->openPointCloud(previewPath);
+        auto* measureFit = measurement->findChild<QPushButton*>("measurementFitButton");
+        auto* undoDelete = measurement->findChild<QPushButton*>("pointCloudUndoDeleteButton");
+        auto* saveEdited = measurement->findChild<QPushButton*>("pointCloudSaveEditedButton");
+        check(measureMode && measureResult && measureBounds && measureCoordinates &&
+              measureUndo && measureCopy && measureFit && undoDelete && saveEdited, "preview measurement and editing controls");
+        previewTools->click();
+        check(!measurement->isHidden(), "preview tools expand without switching tabs");
+        auto* measureViewer = viewer;
         check(waitFor([&] { return measureViewer->pointCount() == 3; }) &&
               measureBounds->text().contains(QStringLiteral("X 7.000   Y 4.000   Z 12.000 mm")),
               "measurement bounds use all visible points");
@@ -710,18 +713,121 @@ int main(int argc, char *argv[]) {
         pick(c);
         check(measureCopy->isEnabled() && measureCoordinates->text().contains(QStringLiteral("X -4.000   Y 3.000   Z 12.000 mm")),
               "point coordinate mode shows the selected vertex");
-        measurementPreview->openPointCloud(missingPreview);
+        previewPage->openPointCloud(missingPreview);
         check(measureViewer->landmarkCount() == 0 && measureViewer->pointCount() == 0 && !measureCopy->isEnabled(),
               "changing files clears selections and results");
+
+        measureMode->setCurrentIndex(measureMode->findText(QStringLiteral("平面拟合")));
+        check(!measureFit->isEnabled(), "fitting requires a loaded cloud");
+        PointCloudGroupData plane;
+        for (float x : {-10.0f, 10.0f}) {
+            for (float y : {-8.0f, 8.0f}) {
+                for (float residual : {-0.125f, 0.125f}) {
+                    plane.points.append({x, 0.8f*y + 0.6f*residual, 500.0f - 0.6f*y + 0.8f*residual});
+                }
+            }
+        }
+        PointCloudGroupData hidden;
+        hidden.points.append({50, 50, 1000});
+        measureViewer->setGroups({plane, hidden});
+        measureFit->click();
+        check(waitFor([&] { return measureCopy->isEnabled(); }) &&
+              measureResult->text().contains(QStringLiteral("8 点")) &&
+              measureResult->text().contains(QStringLiteral("RMSE：0.125 mm")) &&
+              measureResult->text().contains(QStringLiteral("0.6000, 0.8000")),
+              "plane fit uses orthogonal residuals from visible groups only");
+
+        measureMode->setCurrentIndex(measureMode->findText(QStringLiteral("球面拟合")));
+        check(!measureCopy->isEnabled(), "changing fit mode clears the result");
+        PointCloudGroupData sphere;
+        const QVector3D center(12, -7, 550);
+        for (const auto& axis : {QVector3D(1, 0, 0), QVector3D(0, 1, 0), QVector3D(0, 0, 1)}) {
+            for (float radius : {-10.5f, -10.0f, 10.0f, 10.5f}) {
+                sphere.points.append(center + radius * axis);
+            }
+        }
+        measureViewer->setGroups({sphere});
+        measureFit->click();
+        check(waitFor([&] { return measureCopy->isEnabled(); }) &&
+              measureResult->text().contains(QStringLiteral("RMSE：0.250 mm")) &&
+              measureResult->text().contains(QStringLiteral("直径：20.500 mm")) &&
+              measureResult->text().contains(QStringLiteral("X 12.000   Y -7.000   Z 550.000 mm")),
+              "sphere fit reports geometric RMSE, diameter and center");
+        measureCopy->click();
+        check(QApplication::clipboard()->text() == measureResult->text(), "copy includes the full fit result");
+
+        measureFit->click();
+        PointCloudGroupData coplanar;
+        coplanar.points = {{-10, -10, 500}, {-10, 10, 500}, {10, -10, 500}, {10, 10, 500}};
+        measureViewer->setGroups({coplanar});
+        check(waitFor([&] { return measureFit->isEnabled(); }) && !measureCopy->isEnabled() &&
+              !measureResult->text().contains(QStringLiteral("20.500 mm")),
+              "a fit that finishes after a cloud change is discarded");
+        measureFit->click();
+        check(waitFor([&] { return measureFit->isEnabled(); }) && !measureCopy->isEnabled() &&
+              measureResult->text().contains(QStringLiteral("无法稳定拟合球面")),
+              "coplanar points cannot determine a sphere");
+
+        measureMode->setCurrentIndex(measureMode->findText(QStringLiteral("删除点")));
+        const auto editSource = taskInputs.filePath(QStringLiteral("edit_source.ply"));
+        PointCloudGroupData editCloud;
+        editCloud.points = {a, b, c};
+        editCloud.colors = {qRgb(240, 40, 30), qRgb(50, 190, 40), qRgb(20, 80, 240)};
+        editCloud.hasColor = true;
+        saveCleanedPointCloud(editSource, editCloud);
+        previewPage->openPointCloud(editSource);
+        check(waitFor([&] { return measureViewer->pointCount() == 3; }), "load editable RGB PLY");
+        previewTools->click();
+        pick(b);
+        check(measureViewer->pointCount() == 3, "collapsed tools do not delete points");
+        previewTools->click();
+        pick(b);
+        const auto edited = measureViewer->editedVisibleCloud();
+        check(measureViewer->pointCount() == 2 && edited.points == QVector<QVector3D>{a, c} &&
+              edited.colors == QVector<quint32>{editCloud.colors[0], editCloud.colors[2]} &&
+              undoDelete->isEnabled() && saveEdited->isEnabled(), "delete targets one point and preserves other RGB values");
+        const auto editOutput = taskInputs.filePath(QStringLiteral("edit_output.ply"));
+        saveEditedPointCloud(editOutput, edited);
+        const auto reloadedEdit = loadPlyPointCloud(editOutput);
+        check(reloadedEdit.points == edited.points && reloadedEdit.colors == edited.colors,
+              "edited PLY preserves point coordinates, order and color");
+        bool refusedOverwrite = false;
+        try { saveEditedPointCloud(editSource, edited); }
+        catch (const std::exception&) { refusedOverwrite = true; }
+        check(refusedOverwrite && loadPlyPointCloud(editSource).points == editCloud.points,
+              "edited PLY cannot overwrite the source");
+        undoDelete->click();
+        check(measureViewer->pointCount() == 3 && !undoDelete->isEnabled() && !saveEdited->isEnabled(),
+              "undo restores the deleted point and clears the edit");
+        pick(b);
+        previewPage->openPointCloud(editSource);
+        check(waitFor([&] { return measureViewer->pointCount() == 3; }) && !undoDelete->isEnabled(),
+              "opening a cloud clears its previous edit history");
+        previewTools->click();
         pages->setCurrentIndex(0);
         if (argc >= 4 && QString::fromLocal8Bit(argv[1]) == QStringLiteral("--point-cloud-screenshot")) {
             emit backend->projectorState(false, false);
             window.resize(argc >= 5 ? QString::fromLocal8Bit(argv[4]).toInt() : 1360,
                           argc >= 6 ? QString::fromLocal8Bit(argv[5]).toInt() : 900);
             window.showPointCloudPreview(QString::fromLocal8Bit(argv[3]));
+            const QString tool = argc >= 7 ? QString::fromLocal8Bit(argv[6]) : QString();
+            if (!tool.isEmpty()) {
+                check(tool == QStringLiteral("plane") || tool == QStringLiteral("sphere"),
+                      "screenshot fit mode is plane or sphere");
+                const int modeIndex = measureMode->findText(tool == QStringLiteral("sphere")
+                    ? QStringLiteral("球面拟合") : QStringLiteral("平面拟合"));
+                check(modeIndex >= 0, "requested screenshot tool exists");
+                previewTools->click();
+                measureMode->setCurrentIndex(modeIndex);
+            }
             window.show();
             check(waitFor([&] { return viewer->pointCount() > 0 && viewer->renderingReady(); }),
                   "embedded point cloud loads and initializes OpenGL in the main window");
+            if (measureFit->isVisible()) {
+                measureFit->click();
+                check(waitFor([&] { return measureCopy->isEnabled(); }), "real PLY fit produces a result");
+                std::cout << measureResult->text().toUtf8().constData() << '\n';
+            }
             check(viewer->isVisible() && !viewer->grabFramebuffer().isNull(),
                   "embedded preview produces an OpenGL framebuffer");
             app.processEvents();
