@@ -6,6 +6,28 @@ Windows与Jetson GUI均已接入16像素周期、16帧版本，使用新实测�
 
 GUI已为单组、离线多组和Windows在线任务传递完整配置；继续使用GUI即可。下面未指定`--pattern-set`的命令行示例仍属于保留的旧T40独立CLI，不能拿它代替新版GUI默认流程。具体参数、一次性运行配置导出和全部验证见[Windows T16集成报告](reports/WINDOWS_T16_GUI_INTEGRATION_20261106.md)。
 
+## 已有点云的离线拼接质量报告
+
+`analyze_registration_quality.py` 读取已完成运行的 `scan_run.json`、局部二进制 PLY、可用的 `registration_summary.csv` 和 `loop_quality.csv`，按保存的行向量全局位姿将每组点云变换一次，计算最终位姿下的精确双向最近邻距离。依赖 Python 3、NumPy、SciPy、Matplotlib；只读分析，不调用 ICP、重建、融合或硬件。
+
+在项目根目录，使用已具备上述库的 Python 环境运行：
+
+```powershell
+python applications/reconstruction_cpp/analyze_registration_quality.py `
+  --report applications/PST16_CyclicGC/matlab/results/multiview16_measured_20261105/registration/scan_run.json `
+  --cloud-dir applications/PST16_CyclicGC/matlab/results/multiview16_measured_20261105/local_clouds `
+  --output applications/reconstruction_cpp/build/registration_quality_run `
+  --heatmaps 8
+```
+
+打开新输出目录中的 `index.html` 查看逐组状态、选中配对和已保存首尾配对的距离排名、统计总览及较大差异配对的双向三视图。`pairs.csv`、`groups.csv` 和 `summary.json` 保留完整数值精度；HTML 测量值显示 5 位小数。保存输入 SHA256，并在分析结束时再次核对。
+
+默认对应距离范围为 5 mm，同时统计 ≤ 1 mm 的点占比。范围内 RMSE/P95 使用全部点且不裁剪，两个方向的均方误差等权汇总为对称 RMSE，排名按较差方向 P95 降序。原报告指标使用原 ICP 抽样和裁剪规则，两者不能直接当作算法前后对照。近邻范围内比例也不等于相机可见性重叠；灰色为超过对应距离范围，可能来自遮挡、视野差异或错位。热图是无符号欧氏距离，统一色标默认 0～1 mm，1～5 mm 内饱和红色，超过 5 mm 单独标灰。距离排名用于定位复核，不能单凭排名判为配准失败或尺寸误差。
+
+统计覆盖完整点云，`--display-points` 仅限制画图点数，默认每方向 30,000 点。`--distance-mm`、`--tight-mm`、`--color-mm` 可调整统计范围与色标；`--workers` 默认 2，`--heatmaps` 指定绘制前多少对。未保存候选日志时只注明缺失；不会推测候选拒绝原因或新增首尾配对。没有逐组局部 PLY 的运行不能进行这项诊断。`--cloud-dir` 覆盖原记录的局部路径，文件名为 `<组名>_postprocessed_local.ply`，适用于已迁移结果或未保存 `localFile` 的报告。输出必须使用新的目录，且不能放入局部点云目录内部。
+
+回归测试：`python -m unittest discover -s applications/reconstruction_cpp -p test_registration_quality.py -v`。本工具是独立 Python 诊断，不改变 C++ 引擎或其构建依赖。
+
 ## 一次启动采集、重建与拼接（Windows）
 
 在项目根目录运行：
