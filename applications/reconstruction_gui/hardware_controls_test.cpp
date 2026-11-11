@@ -38,6 +38,7 @@
 #include <QToolButton>
 #include <iostream>
 #include <stdexcept>
+#include <utility>
 #include <cmath>
 namespace {
 void check(bool value, const char *reason) {
@@ -804,6 +805,112 @@ int main(int argc, char *argv[]) {
         previewPage->openPointCloud(editSource);
         check(waitFor([&] { return measureViewer->pointCount() == 3; }) && !undoDelete->isEnabled(),
               "opening a cloud clears its previous edit history");
+
+        auto* fitScope = measurement->findChild<QComboBox*>("measurementFitScopeCombo");
+        auto* selectRegion = measurement->findChild<QPushButton*>("measurementSelectRegionButton");
+        auto* clearRegion = measurement->findChild<QPushButton*>("measurementClearRegionButton");
+        auto* deleteRegion = measurement->findChild<QPushButton*>("pointCloudDeleteRegionButton");
+        auto* selectedInfo = measurement->findChild<QLabel*>("measurementSelectionLabel");
+        check(fitScope && selectRegion && clearRegion && deleteRegion && selectedInfo, "region selection controls");
+        const auto dragRegion = [&](const QRect& rectangle) {
+            const QPointF start(rectangle.topLeft()), end(rectangle.bottomRight());
+            QMouseEvent press(QEvent::MouseButtonPress, start, start, Qt::LeftButton, Qt::LeftButton, Qt::ShiftModifier);
+            QMouseEvent move(QEvent::MouseMove, end, end, Qt::NoButton, Qt::LeftButton, Qt::ShiftModifier);
+            QMouseEvent release(QEvent::MouseButtonRelease, end, end, Qt::LeftButton, Qt::NoButton, Qt::ShiftModifier);
+            QApplication::sendEvent(measureViewer, &press);
+            QApplication::sendEvent(measureViewer, &move);
+            QApplication::sendEvent(measureViewer, &release);
+        };
+        measureMode->setCurrentIndex(measureMode->findText(QStringLiteral("平面拟合")));
+        PointCloudGroupData planeWithBackground = plane;
+        planeWithBackground.points.append({100, 80, 530});
+        measureViewer->setGroups({planeWithBackground, hidden});
+        measureViewer->resetView();
+        selectRegion->click();
+        check(fitScope->currentData().toBool() && !measureFit->isEnabled(), "selected scope requires a nonempty region");
+        QRect planeRectangle;
+        for (const auto& point : plane.points) planeRectangle |= QRect(measureViewer->projectPoint(point).toPoint(), QSize(1, 1));
+        dragRegion(planeRectangle.adjusted(-2, -2, 2, 2));
+        check(measureViewer->selectedPointCount() == 8 && selectedInfo->text().contains(QStringLiteral("已选 8 点")) &&
+              measureFit->isEnabled(), "marquee selects both depths and excludes background and hidden groups");
+        measureFit->click();
+        check(waitFor([&] { return measureCopy->isEnabled(); }) &&
+              measureResult->text().contains(QStringLiteral("框选区域")) &&
+              measureResult->text().contains(QStringLiteral("RMSE：0.125 mm")), "plane fit uses the selected surface");
+        measureFit->click();
+        clearRegion->click();
+        fitScope->setCurrentIndex(0);
+        check(waitFor([&] { return measureFit->isEnabled(); }) && !measureCopy->isEnabled(),
+              "clearing a region discards an in-flight fit");
+        fitScope->setCurrentIndex(1);
+        check(!measureFit->isEnabled(), "cleared selected scope stays disabled");
+
+        measureMode->setCurrentIndex(measureMode->findText(QStringLiteral("球面拟合")));
+        PointCloudGroupData sphereWithBackground = sphere;
+        sphereWithBackground.points.append({100, 80, 600});
+        measureViewer->setGroups({sphereWithBackground});
+        measureViewer->resetView();
+        QRect sphereRectangle;
+        for (const auto& point : sphere.points) sphereRectangle |= QRect(measureViewer->projectPoint(point).toPoint(), QSize(1, 1));
+        dragRegion(sphereRectangle.adjusted(-2, -2, 2, 2));
+        check(measureViewer->selectedPointCount() == sphere.points.size(), "sphere region excludes background");
+        measureFit->click();
+        check(waitFor([&] { return measureCopy->isEnabled(); }) &&
+              measureResult->text().contains(QStringLiteral("直径：20.500 mm")) &&
+              measureResult->text().contains(QStringLiteral("RMSE：0.250 mm")), "sphere fit uses the selected surface");
+
+        PointCloudGroupData layered;
+        layered.points = {{-30, -30, 500}, {0, 0, 480}, {1, 1, 500}, {0, 0, 520}, {30, 30, 500}};
+        layered.hasColor = true;
+        layered.colors = {qRgb(1, 2, 3), qRgb(4, 5, 6), qRgb(7, 8, 9), qRgb(10, 11, 12), qRgb(13, 14, 15)};
+        measureViewer->setGroups({layered, hidden});
+        measureViewer->resetView();
+        const auto middle = measureViewer->projectPoint(layered.points[1]).toPoint();
+        dragRegion(QRect(middle-QPoint(12, 12), middle+QPoint(12, 12)));
+        check(measureViewer->selectedPointCount() == 3, "region includes overlapping front and back points");
+        measureMode->setCurrentIndex(measureMode->findText(QStringLiteral("删除点")));
+        check(measureViewer->selectedPointCount() == 3 && deleteRegion->isEnabled(), "region survives a tool change");
+        deleteRegion->click();
+        const auto batchEdit = measureViewer->editedVisibleCloud();
+        check(batchEdit.points == QVector<QVector3D>{layered.points[0], layered.points[4]} &&
+              batchEdit.colors == QVector<quint32>{layered.colors[0], layered.colors[4]} &&
+              measureViewer->selectedPointCount() == 0, "batch deletion preserves remaining coordinates and RGB");
+        const auto batchOutput = taskInputs.filePath(QStringLiteral("batch_edit.ply"));
+        saveEditedPointCloud(batchOutput, batchEdit);
+        check(loadPlyPointCloud(batchOutput).points == batchEdit.points, "batch edit exports the retained points");
+        undoDelete->click();
+        check(measureViewer->visiblePointGroups()[0] == layered.points &&
+              !undoDelete->isEnabled(), "one undo restores the entire batch");
+        selectRegion->click();
+        pick(layered.points[0]);
+        check(measureViewer->visiblePointCount() == 4, "single deletion remains available");
+        selectRegion->click();
+        dragRegion(measureViewer->rect());
+        check(measureViewer->selectedPointCount() == 4, "full viewport selects all retained points");
+        deleteRegion->click();
+        check(measureViewer->pointCount() == 1 && measureViewer->visiblePointCount() == 0 &&
+              undoDelete->isEnabled() && !saveEdited->isEnabled(), "deleting the whole visible group can be undone");
+        undoDelete->click();
+        check(measureViewer->visiblePointCount() == 4 && undoDelete->isEnabled() &&
+              measureViewer->editedVisibleCloud().colors == layered.colors.mid(1), "batch undo restores RGB and retains earlier history");
+        undoDelete->click();
+        check(measureViewer->visiblePointGroups()[0] == layered.points, "mixed single and batch undo restores original order");
+        dragRegion(measureViewer->rect());
+        measureViewer->setVisibleGroups({1});
+        check(measureViewer->selectedPointCount() == 0 && !deleteRegion->isEnabled(), "changing visible groups clears the region");
+        PointCloudGroupData dense;
+        dense.points.fill(QVector3D(0, 0, 500), 2000003);
+        dense.points.front() = {-30, -30, 500};
+        dense.points.back() = {30, 30, 500};
+        measureViewer->setGroups({std::move(dense)});
+        measureViewer->resetView();
+        dragRegion(measureViewer->rect());
+        check(measureViewer->selectedPointCount() == 2000003 &&
+              measureViewer->selectedPointCount() > measureViewer->displayedPointCount(),
+              "region selection includes full-resolution points beyond the render budget");
+        measureViewer->setGroups({});
+        selectRegion->setChecked(false);
+        fitScope->setCurrentIndex(0);
         previewTools->click();
         pages->setCurrentIndex(0);
         if (argc >= 4 && QString::fromLocal8Bit(argv[1]) == QStringLiteral("--point-cloud-screenshot")) {
@@ -825,6 +932,17 @@ int main(int argc, char *argv[]) {
                 check(waitFor([&] { return measureMode->view()->isVisible(); }), "clicking measurement opens the dropdown");
                 measureMode->hidePopup();
                 measureMode->setCurrentIndex(modeIndex);
+            }
+            if (argc >= 8 && QString::fromLocal8Bit(argv[7]) == QStringLiteral("region")) {
+                selectRegion->setChecked(true);
+                const auto size = viewer->size();
+                dragRegion(viewer->rect().adjusted(size.width()*4/10, size.height()*3/10,
+                                                  -size.width()*4/10, -size.height()*3/10));
+                check(viewer->selectedPointCount() >= 4, "real PLY region contains enough points to fit");
+                PointCloudGroupData selected;
+                for (const auto& group : viewer->selectedPointGroups()) selected.points += group;
+                saveCleanedPointCloud(QFileInfo(QString::fromLocal8Bit(argv[2])).absolutePath() +
+                                     QStringLiteral("/selected_surface.ply"), selected);
             }
             if (measureFit->isVisible()) {
                 check(measurement->mapTo(previewPage, QPoint()).x() >=

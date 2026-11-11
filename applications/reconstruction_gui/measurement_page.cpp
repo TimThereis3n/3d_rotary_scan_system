@@ -155,6 +155,20 @@ MeasurementPage::MeasurementPage(PointCloudPreviewDialog* preview) : QWidget(pre
     mode_->addItem(QStringLiteral("平面拟合"), kPlaneFit);
     mode_->addItem(QStringLiteral("球面拟合"), kSphereFit);
     mode_->addItem(QStringLiteral("删除点"), kDeletePoint);
+    fitScope_ = new QComboBox(this);
+    fitScope_->setObjectName(QStringLiteral("measurementFitScopeCombo"));
+    fitScope_->addItem(QStringLiteral("拟合范围：当前显示点云"), false);
+    fitScope_->addItem(QStringLiteral("拟合范围：框选区域"), true);
+    selectRegion_ = new QPushButton(QStringLiteral("框选区域"), this);
+    selectRegion_->setObjectName(QStringLiteral("measurementSelectRegionButton"));
+    selectRegion_->setCheckable(true);
+    clearRegion_ = new QPushButton(QStringLiteral("清空选区"), this);
+    clearRegion_->setObjectName(QStringLiteral("measurementClearRegionButton"));
+    deleteRegion_ = new QPushButton(QStringLiteral("删除选中点"), this);
+    deleteRegion_->setObjectName(QStringLiteral("pointCloudDeleteRegionButton"));
+    selectionInfo_ = new QLabel(this);
+    selectionInfo_->setObjectName(QStringLiteral("measurementSelectionLabel"));
+    selectionInfo_->setWordWrap(true);
     fit_ = new QPushButton(QStringLiteral("拟合当前点云"), this);
     fit_->setObjectName(QStringLiteral("measurementFitButton"));
     undo_ = new QPushButton(QStringLiteral("撤销选点"), this);
@@ -166,9 +180,14 @@ MeasurementPage::MeasurementPage(PointCloudPreviewDialog* preview) : QWidget(pre
     undoDelete_->setObjectName(QStringLiteral("pointCloudUndoDeleteButton"));
     saveEdited_ = new QPushButton(QStringLiteral("另存编辑后 PLY…"), this);
     saveEdited_->setObjectName(QStringLiteral("pointCloudSaveEditedButton"));
-    for (auto* button : {latest_, fit_, undo_, clear_, copy_, undoDelete_, saveEdited_}) button->setAutoDefault(false);
+    for (auto* button : {latest_, fit_, undo_, clear_, copy_, undoDelete_, saveEdited_,
+                         selectRegion_, clearRegion_, deleteRegion_}) button->setAutoDefault(false);
     layout->addWidget(mode_);
-    for (auto* button : {fit_, undo_, clear_, copy_, undoDelete_, saveEdited_, latest_}) layout->addWidget(button);
+    layout->addWidget(fitScope_);
+    layout->addWidget(selectRegion_);
+    layout->addWidget(clearRegion_);
+    layout->addWidget(selectionInfo_);
+    for (auto* button : {fit_, undo_, clear_, copy_, deleteRegion_, undoDelete_, saveEdited_, latest_}) layout->addWidget(button);
 
     bounds_ = new QLabel(this);
     bounds_->setObjectName(QStringLiteral("measurementBoundsLabel"));
@@ -193,7 +212,15 @@ MeasurementPage::MeasurementPage(PointCloudPreviewDialog* preview) : QWidget(pre
     });
     connect(viewer, &PointCloudViewer::pointPicked, this, &MeasurementPage::addPoint);
     connect(viewer, &PointCloudViewer::visibleCloudChanged, this, &MeasurementPage::clearPoints);
+    connect(viewer, &PointCloudViewer::selectionChanged, this, &MeasurementPage::clearPoints);
     connect(mode_, &QComboBox::currentIndexChanged, this, &MeasurementPage::clearPoints);
+    connect(fitScope_, &QComboBox::currentIndexChanged, this, &MeasurementPage::clearPoints);
+    connect(selectRegion_, &QPushButton::toggled, this, [this](bool enabled) {
+        if (enabled) fitScope_->setCurrentIndex(1);
+        updateResult();
+    });
+    connect(clearRegion_, &QPushButton::clicked, viewer, &PointCloudViewer::clearRegionSelection);
+    connect(deleteRegion_, &QPushButton::clicked, viewer, &PointCloudViewer::removeSelectedPoints);
     connect(clear_, &QPushButton::clicked, this, &MeasurementPage::clearPoints);
     connect(fit_, &QPushButton::clicked, this, &MeasurementPage::fitCloud);
     connect(undoDelete_, &QPushButton::clicked, viewer, &PointCloudViewer::undoPointRemoval);
@@ -239,7 +266,8 @@ void MeasurementPage::fitCloud() {
     fitWatcher_ = watcher;
     const auto revision = cloudRevision_;
     const bool sphere = mode_->currentData().toInt() == kSphereFit;
-    connect(watcher, &QFutureWatcher<QString>::finished, this, [this, watcher, revision, sphere] {
+    const bool selected = fitScope_->currentData().toBool();
+    connect(watcher, &QFutureWatcher<QString>::finished, this, [this, watcher, revision, sphere, selected] {
         const QString result = watcher->result();
         watcher->deleteLater();
         fitWatcher_ = nullptr;
@@ -247,13 +275,13 @@ void MeasurementPage::fitCloud() {
             result_->setText(result.isEmpty()
                 ? (sphere ? QStringLiteral("无法稳定拟合球面，请使用覆盖较广的非共面球面点。")
                           : QStringLiteral("无法拟合平面，请使用非共线的平面点。"))
-                : result);
+                : (selected ? QStringLiteral("拟合范围：框选区域\n") : QStringLiteral("拟合范围：当前显示点云\n")) + result);
             copy_->setEnabled(!result.isEmpty());
         }
         updateResult();
     });
-    const auto groups = preview_->viewer()->visiblePointGroups();
-    result_->setText(QStringLiteral("正在拟合当前点云…"));
+    const auto groups = selected ? preview_->viewer()->selectedPointGroups() : preview_->viewer()->visiblePointGroups();
+    result_->setText(selected ? QStringLiteral("正在拟合选区…") : QStringLiteral("正在拟合当前点云…"));
     copy_->setEnabled(false);
     updateResult();
     watcher->setFuture(QtConcurrent::run([groups, sphere] { return fitSurface(groups, sphere); }));
@@ -293,26 +321,40 @@ void MeasurementPage::updateResult() {
     const bool fitting = required == kPlaneFit || required == kSphereFit;
     const bool deleting = required == kDeletePoint;
     const bool measuring = !fitting && !deleting;
+    const bool selectedScope = fitScope_->currentData().toBool();
+    const auto selectedCount = viewer->selectedPointCount();
+    const auto fitCount = selectedScope ? selectedCount : count;
     const int minimumFitPoints = required == kSphereFit ? 4 : 3;
+    fitScope_->setVisible(fitting);
+    selectRegion_->setVisible(!measuring);
+    selectRegion_->setEnabled(count > 0 && viewer->triangleCount() == 0);
+    clearRegion_->setVisible(!measuring);
+    clearRegion_->setEnabled(selectedCount > 0);
+    selectionInfo_->setVisible(!measuring);
+    selectionInfo_->setText(QStringLiteral("已选 %1 点\nShift + 左键拖动框选，包含前后表面。再次框选替换选区。").arg(selectedCount));
+    deleteRegion_->setVisible(deleting);
+    deleteRegion_->setEnabled(selectedCount > 0 && viewer->hasSingleVisibleGroup());
     undo_->setVisible(measuring);
     clear_->setVisible(measuring);
     copy_->setVisible(!deleting);
     undoDelete_->setVisible(deleting);
     saveEdited_->setVisible(deleting);
     fit_->setVisible(fitting);
-    fit_->setEnabled(fitting && count >= minimumFitPoints && !fitWatcher_);
+    fit_->setText(selectedScope ? QStringLiteral("拟合选区") : QStringLiteral("拟合当前点云"));
+    fit_->setEnabled(fitting && fitCount >= minimumFitPoints && !fitWatcher_);
+    viewer->setRegionSelectionEnabled(expanded_ && !measuring && selectRegion_->isChecked());
     viewer->setPointRemovalEnabled(expanded_ && deleting && viewer->hasSingleVisibleGroup());
     viewer->setPickingEnabled(expanded_ && (measuring || (deleting && viewer->hasSingleVisibleGroup())));
     if (!measuring) {
         if (result_->text().isEmpty()) {
             if (deleting) {
                 result_->setText(viewer->hasSingleVisibleGroup()
-                    ? QStringLiteral("Shift + 左键删除单点。可撤销或另存为新 PLY。")
+                    ? QStringLiteral("可框选后删除选中点。关闭“框选区域”后，Shift + 左键删除单点。")
                     : QStringLiteral("请打开 PLY 或切换到单个点云组后删点。"));
             } else {
-                result_->setText(count >= minimumFitPoints
-                    ? QStringLiteral("拟合当前显示点云组中的全部点。")
-                    : QStringLiteral("请载入点云，拟合至少需要 %1 个点。").arg(minimumFitPoints));
+                result_->setText(fitCount >= minimumFitPoints
+                    ? (selectedScope ? QStringLiteral("拟合当前选中的全部点。") : QStringLiteral("拟合当前显示点云组中的全部点。"))
+                    : QStringLiteral("请载入或框选点云，拟合至少需要 %1 个点。").arg(minimumFitPoints));
             }
         }
         coordinates_->clear();

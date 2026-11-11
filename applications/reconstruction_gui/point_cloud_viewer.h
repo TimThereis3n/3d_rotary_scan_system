@@ -15,6 +15,7 @@
 
 class QMouseEvent;
 class QWheelEvent;
+class QRubberBand;
 
 struct PointCloudGroupData {
     QString name;
@@ -43,6 +44,11 @@ public:
     qsizetype pointCount() const;
     qsizetype visiblePointCount() const;
     QVector<QVector<QVector3D>> visiblePointGroups() const;
+    QVector<QVector<QVector3D>> selectedPointGroups() const;
+    qsizetype selectedPointCount() const;
+    void setRegionSelectionEnabled(bool enabled);
+    void clearRegionSelection();
+    void removeSelectedPoints();
     qsizetype displayedPointCount() const;
     QString renderingError() const;
     bool renderingReady() const;
@@ -63,6 +69,7 @@ signals:
     void viewChanged();
     void visibleCloudChanged();
     void pointPicked(QVector3D point);
+    void selectionChanged();
 
 protected:
     void initializeGL() override;
@@ -70,6 +77,7 @@ protected:
     void paintGL() override;
     void mousePressEvent(QMouseEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;
+    void mouseReleaseEvent(QMouseEvent* event) override;
     void wheelEvent(QWheelEvent* event) override;
 
 private:
@@ -78,6 +86,8 @@ private:
     struct RemovedPoint { qsizetype index; QVector3D point; quint32 color; };
     qsizetype pickVertex(const QPointF& pixel) const;
     void removePointAt(const QPointF& pixel);
+    void removePoints(const QVector<qsizetype>& indices);
+    void selectRegion(const QRect& rectangle);
     void refreshEditedCloud();
     void rebuildVertices();
     void cleanupGL();
@@ -106,7 +116,12 @@ private:
     int colorMode_ = 0;
     bool pickingEnabled_ = false;
     bool pointRemovalEnabled_ = false;
-    QHash<int, QVector<RemovedPoint>> removedPoints_;
+    QHash<int, QVector<QVector<RemovedPoint>>> removedPoints_;
+    QHash<int, QVector<qsizetype>> selectedPoints_;
+    QRubberBand* selectionBand_ = nullptr;
+    QPoint selectionStart_;
+    bool regionSelectionEnabled_ = false;
+    bool selectingRegion_ = false;
     QVector<QVector3D> landmarks_;
     QVector<int> landmarkNumbers_;
     bool connectLandmarks_ = false;

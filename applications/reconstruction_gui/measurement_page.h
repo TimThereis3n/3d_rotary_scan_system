@@ -24,6 +24,7 @@ private:
 
     PointCloudPreviewDialog* preview_ = nullptr;
     QComboBox* mode_ = nullptr;
+    QComboBox* fitScope_ = nullptr;
     QLabel* bounds_ = nullptr;
     QLabel* result_ = nullptr;
     QLabel* coordinates_ = nullptr;
@@ -34,6 +35,10 @@ private:
     QPushButton* fit_ = nullptr;
     QPushButton* undoDelete_ = nullptr;
     QPushButton* saveEdited_ = nullptr;
+    QPushButton* selectRegion_ = nullptr;
+    QPushButton* clearRegion_ = nullptr;
+    QPushButton* deleteRegion_ = nullptr;
+    QLabel* selectionInfo_ = nullptr;
     bool expanded_ = false;
     QFutureWatcher<QString>* fitWatcher_ = nullptr;
     quint64 cloudRevision_ = 0;

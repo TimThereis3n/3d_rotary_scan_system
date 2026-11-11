@@ -11,7 +11,9 @@
 #include <QHBoxLayout>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QSlider>
+#include <QStyle>
 #include <QToolButton>
 #include <QtConcurrent/QtConcurrentRun>
 
@@ -101,13 +103,22 @@ void PointCloudPreviewDialog::setToolPanel(QWidget* panel) {
     const int viewerIndex = ui_->rootLayout->indexOf(ui_->viewerFrame);
     delete ui_->rootLayout->takeAt(viewerIndex);
     auto* viewerRow = new QHBoxLayout;
+    auto* toolsScroll = new QScrollArea(this);
+    toolsScroll->setObjectName(QStringLiteral("pointCloudToolsScroll"));
+    toolsScroll->setWidget(panel);
+    toolsScroll->setWidgetResizable(true);
+    toolsScroll->setFrameShape(QFrame::NoFrame);
+    toolsScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    toolsScroll->setFixedWidth(panel->width() + style()->pixelMetric(QStyle::PM_ScrollBarExtent));
     viewerRow->addWidget(ui_->viewerFrame, 1);
-    viewerRow->addWidget(panel);
+    viewerRow->addWidget(toolsScroll);
     ui_->rootLayout->insertLayout(viewerIndex, viewerRow, 1);
     ui_->viewerFrame->setMinimumHeight(320);
     panel->hide();
-    connect(toggle, &QToolButton::toggled, this, [this, toggle, panel](bool expanded) {
+    toolsScroll->hide();
+    connect(toggle, &QToolButton::toggled, this, [this, toggle, panel, toolsScroll](bool expanded) {
         toggle->setArrowType(expanded ? Qt::DownArrow : Qt::RightArrow);
+        toolsScroll->setVisible(expanded);
         panel->setVisible(expanded);
         ui_->rootLayout->activate();
         emit toolPanelToggled(expanded);
