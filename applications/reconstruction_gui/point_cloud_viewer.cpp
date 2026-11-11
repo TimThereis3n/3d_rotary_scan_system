@@ -3,11 +3,15 @@
 #include <QMouseEvent>
 #include <QKeyEvent>
 #include <QKeySequence>
+#include <QFrame>
+#include <QHBoxLayout>
+#include <QLabel>
 #include <QOpenGLContext>
 #include <QPainter>
 #include <QRubberBand>
 #include <QSurfaceFormat>
 #include <QWheelEvent>
+#include <QVBoxLayout>
 #include <QtMath>
 
 #include <algorithm>
@@ -17,6 +21,77 @@
 
 namespace {
 constexpr qsizetype kDisplayBudget = 2000000;
+
+QColor deviationColor(double residual, double limit) {
+    const double amount = qBound(-1.0, residual / limit, 1.0);
+    const QColor end = amount < 0 ? QColor(48, 92, 210) : QColor(210, 48, 48);
+    const double weight = std::abs(amount);
+    return QColor(qRound(245 + weight*(end.red()-245)),
+                  qRound(245 + weight*(end.green()-245)),
+                  qRound(245 + weight*(end.blue()-245)));
+}
+
+void updateDeviationLegend(PointCloudViewer* viewer, bool selectedOnly) {
+    auto* legend = viewer->findChild<QFrame*>(QStringLiteral("fitDeviationLegend"));
+    const auto& fit = viewer->surfaceFit();
+    if (viewer->colorMode() != 4 || fit.count == 0) {
+        if (legend) legend->hide();
+        return;
+    }
+    if (!legend) {
+        legend = new QFrame(viewer);
+        legend->setObjectName(QStringLiteral("fitDeviationLegend"));
+        legend->setAttribute(Qt::WA_TransparentForMouseEvents);
+        legend->setFixedWidth(260);
+        legend->setStyleSheet(QStringLiteral(
+            "QFrame#fitDeviationLegend { background: rgba(255,255,255,240); border: 1px solid #aab4be; border-radius: 4px; }"
+            "QLabel { color: black; border: none; background: transparent; }"));
+        auto* layout = new QVBoxLayout(legend);
+        layout->setContentsMargins(8, 6, 8, 6);
+        layout->setSpacing(2);
+        layout->addWidget(new QLabel(QStringLiteral("拟合偏差 / mm"), legend));
+        auto* bar = new QFrame(legend);
+        bar->setFixedHeight(12);
+        bar->setStyleSheet(QStringLiteral("border: none; background: qlineargradient(x1:0,y1:0,x2:1,y2:0,"
+            "stop:0 #305cd2, stop:0.5 #f5f5f5, stop:1 #d23030);"));
+        layout->addWidget(bar);
+        auto* ticks = new QHBoxLayout;
+        for (const auto& name : {QStringLiteral("deviationMinimum"), QStringLiteral("deviationZero"), QStringLiteral("deviationMaximum")}) {
+            auto* label = new QLabel(legend);
+            label->setObjectName(name);
+            ticks->addWidget(label, 1);
+        }
+        layout->addLayout(ticks);
+        auto* outside = new QLabel(QStringLiteral("灰色：拟合范围外"), legend);
+        outside->setObjectName(QStringLiteral("deviationOutside"));
+        layout->addWidget(outside);
+    }
+    const auto limit = QString::number(fit.colorLimit(), 'g', 4);
+    auto* minimum = legend->findChild<QLabel*>(QStringLiteral("deviationMinimum"));
+    auto* zero = legend->findChild<QLabel*>(QStringLiteral("deviationZero"));
+    auto* maximum = legend->findChild<QLabel*>(QStringLiteral("deviationMaximum"));
+    minimum->setText(QLatin1Char('-') + limit);
+    zero->setText(QStringLiteral("0"));
+    zero->setAlignment(Qt::AlignHCenter);
+    maximum->setText(QLatin1Char('+') + limit);
+    maximum->setAlignment(Qt::AlignRight);
+    legend->findChild<QLabel*>(QStringLiteral("deviationOutside"))->setVisible(selectedOnly);
+    legend->adjustSize();
+    legend->move(14, qMax(0, viewer->height()-legend->height()-14));
+    legend->show();
+    legend->raise();
+}
+}
+
+double PointCloudSurfaceFit::residual(const QVector3D& point) const {
+    const double x = double(point.x())-center[0];
+    const double y = double(point.y())-center[1];
+    const double z = double(point.z())-center[2];
+    return sphere ? std::sqrt(x*x+y*y+z*z)-radius : x*normal[0]+y*normal[1]+z*normal[2];
+}
+
+double PointCloudSurfaceFit::colorLimit() const {
+    return qMax(1e-6, qMax(std::abs(minimumResidual), std::abs(maximumResidual)));
 }
 
 PointCloudViewer::PointCloudViewer(QWidget* parent) : QOpenGLWidget(parent) {
@@ -74,7 +149,10 @@ void PointCloudViewer::initializeGL() {
     emit viewChanged();
 }
 
-void PointCloudViewer::resizeGL(int width, int height) { glViewport(0, 0, width, height); }
+void PointCloudViewer::resizeGL(int width, int height) {
+    glViewport(0, 0, width, height);
+    updateDeviationLegend(this, fitSelectedOnly_);
+}
 
 void PointCloudViewer::paintGL() {
     const QColor background = darkBackground_ ? QColor(24, 31, 39) : QColor(247, 251, 254);
@@ -181,6 +259,28 @@ void PointCloudViewer::setPickingEnabled(bool enabled) {
         : QStringLiteral("左键拾取表面点。编号标记可透视显示。\n");
     setToolTip(selection + navigationHelp());
 }
+
+void PointCloudViewer::setSurfaceFit(const PointCloudSurfaceFit& fit, bool selectedOnly) {
+    surfaceFit_ = fit;
+    fitSelectedOnly_ = selectedOnly;
+    setColorMode(fit.count > 0 ? 4 : 0);
+    emit surfaceFitChanged();
+}
+
+bool PointCloudViewer::resetSurfaceFit() {
+    if (surfaceFit_.count == 0) return false;
+    surfaceFit_ = {};
+    if (colorMode_ == 4) colorMode_ = 0;
+    updateDeviationLegend(this, false);
+    emit surfaceFitChanged();
+    return true;
+}
+
+void PointCloudViewer::clearSurfaceFit() {
+    if (!resetSurfaceFit()) return;
+    rebuildVertices();
+    update();
+}
 void PointCloudViewer::setPointRemovalEnabled(bool enabled) { pointRemovalEnabled_ = enabled; }
 
 void PointCloudViewer::setRegionSelectionEnabled(bool enabled) {
@@ -211,6 +311,7 @@ QVector<QVector<QVector3D>> PointCloudViewer::selectedPointGroups() const {
 }
 
 void PointCloudViewer::clearRegionSelection() {
+    resetSurfaceFit();
     selectingRegion_ = false;
     selectionBand_->hide();
     selectedPoints_.clear();
@@ -220,6 +321,7 @@ void PointCloudViewer::clearRegionSelection() {
 }
 
 void PointCloudViewer::selectRegion(const QRect& rectangle, bool subtract) {
+    resetSurfaceFit();
     const auto mvp = viewProjection();
     for (int g = 0; g < groups_.size(); ++g) {
         if (!visibleGroups_.contains(g)) continue;
@@ -298,6 +400,7 @@ void PointCloudViewer::selectPointAt(const QPointF& pixel, bool subtract) {
     if (!hasSingleVisibleGroup()) return;
     const qsizetype vertex = pickVertex(pixel);
     if (vertex < 0) return;
+    resetSurfaceFit();
     const int groupIndex = *visibleGroups_.cbegin();
     const auto& group = groups_[groupIndex];
     if (group.hasColor && group.colors.size() != group.points.size()) return;
@@ -344,6 +447,7 @@ void PointCloudViewer::removePoints(const QVector<qsizetype>& indices) {
 }
 
 void PointCloudViewer::refreshEditedCloud() {
+    resetSurfaceFit();
     selectedPoints_.clear();
     selectingRegion_ = false;
     selectionBand_->hide();
@@ -400,6 +504,7 @@ qsizetype PointCloudViewer::pickVertex(const QPointF& pixel) const {
 }
 
 void PointCloudViewer::setGroups(QVector<PointCloudGroupData> groups) {
+    resetSurfaceFit();
     triangles_.clear();
     groups_ = std::move(groups);
     removedPoints_.clear();
@@ -425,6 +530,7 @@ void PointCloudViewer::setMesh(QVector<QVector3D> points, QVector<quint32> trian
 qsizetype PointCloudViewer::triangleCount() const { return triangles_.size() / 3; }
 
 void PointCloudViewer::setVisibleGroups(const QSet<int>& indices) {
+    resetSurfaceFit();
     selectedPoints_.clear();
     selectingRegion_ = false;
     selectionBand_->hide();
@@ -438,7 +544,9 @@ void PointCloudViewer::setVisibleGroups(const QSet<int>& indices) {
 }
 
 void PointCloudViewer::setColorMode(int mode) {
-    colorMode_ = qBound(0, mode, 3);
+    colorMode_ = qBound(0, mode, 4);
+    if (colorMode_ == 4 && surfaceFit_.count == 0) colorMode_ = 0;
+    updateDeviationLegend(this, fitSelectedOnly_);
     rebuildVertices();
     update();
 }
@@ -518,8 +626,17 @@ void PointCloudViewer::rebuildVertices() {
         for (qsizetype j = 0; j < shown; ++j) {
             const qsizetype i = j * count / shown;
             const auto& p = group.points[i];
+            bool marked = false;
+            if (selected != selectedPoints_.cend()) {
+                while (selectedIndex < selected->size() && (*selected)[selectedIndex] < i) ++selectedIndex;
+                marked = selectedIndex < selected->size() && (*selected)[selectedIndex] == i;
+            }
             QColor color;
-            if (colorMode_ == 1) color = QColor::fromHsv((g * 137 + 18) % 360, 195, 230);
+            if (colorMode_ == 4) {
+                color = !fitSelectedOnly_ || marked
+                    ? deviationColor(surfaceFit_.residual(p), surfaceFit_.colorLimit())
+                    : QColor(150, 156, 163);
+            } else if (colorMode_ == 1) color = QColor::fromHsv((g * 137 + 18) % 360, 195, 230);
             else if (colorMode_ == 2 && group.hasColor && i < group.colors.size()) color = QColor::fromRgba(group.colors[i]);
             else if (colorMode_ >= 2) color = QColor(115, 156, 181);
             else {
@@ -527,10 +644,7 @@ void PointCloudViewer::rebuildVertices() {
                 const float t = span > 0 ? qBound(0.0f, (p.z()-minimum_.z())/span, 1.0f) : 0.5f;
                 color = QColor::fromHsvF(0.68f * (1.0f-t), 0.78f, 0.92f);
             }
-            if (selected != selectedPoints_.cend()) {
-                while (selectedIndex < selected->size() && (*selected)[selectedIndex] < i) ++selectedIndex;
-                if (selectedIndex < selected->size() && (*selected)[selectedIndex] == i) color = QColor(255, 176, 32);
-            }
+            if (marked && colorMode_ != 4) color = QColor(255, 176, 32);
             vertices_.push_back({p.x(), p.y(), p.z(), float(color.redF()), float(color.greenF()), float(color.blueF()), 1.0f});
         }
     }

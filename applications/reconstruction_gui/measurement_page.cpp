@@ -15,6 +15,7 @@
 #include <QFutureWatcher>
 #include <QLabel>
 #include <QPushButton>
+#include <QSaveFile>
 #include <QStringList>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -22,6 +23,8 @@
 #include <QtMath>
 #include <cmath>
 #include <exception>
+#include <limits>
+#include <stdexcept>
 
 namespace {
 constexpr int kPlaneFit = 4;
@@ -37,7 +40,37 @@ Eigen::Vector3d position(const QVector3D& point) {
     return {point.x(), point.y(), point.z()};
 }
 
-QString fitSurface(const QVector<QVector<QVector3D>>& groups, bool sphere) {
+PointCloudSurfaceFit finishSurfaceFit(PointCloudSurfaceFit fit, const QVector<QVector<QVector3D>>& groups) {
+    fit.minimumResidual = std::numeric_limits<double>::max();
+    fit.maximumResidual = -fit.minimumResidual;
+    double sum = 0.0;
+    for (const auto& group : groups) {
+        for (const auto& point : group) {
+            const double residual = fit.residual(point);
+            if (!std::isfinite(residual)) return {};
+            fit.minimumResidual = qMin(fit.minimumResidual, residual);
+            fit.maximumResidual = qMax(fit.maximumResidual, residual);
+            sum += residual*residual;
+        }
+    }
+    fit.rmse = std::sqrt(sum / double(fit.count));
+    return fit;
+}
+
+QString fitDescription(const PointCloudSurfaceFit& fit) {
+    const auto& center = fit.center;
+    const auto& normal = fit.normal;
+    QString result = fit.sphere
+        ? QStringLiteral("球面拟合（%1 点）\nRMSE：%2 mm\n直径：%3 mm\n半径：%4 mm\n球心：%5")
+            .arg(fit.count).arg(fit.rmse, 0, 'f', 3).arg(2*fit.radius, 0, 'f', 3)
+            .arg(fit.radius, 0, 'f', 3).arg(dimensions(center[0], center[1], center[2]))
+        : QStringLiteral("平面拟合（%1 点）\nRMSE：%2 mm\n法向量：(%3, %4, %5)")
+            .arg(fit.count).arg(fit.rmse, 0, 'f', 3).arg(normal[0], 0, 'f', 4)
+            .arg(normal[1], 0, 'f', 4).arg(normal[2], 0, 'f', 4);
+    return result + QStringLiteral("\n偏差：%1 ～ %2 mm").arg(fit.minimumResidual, 0, 'f', 3).arg(fit.maximumResidual, 0, 'f', 3);
+}
+
+PointCloudSurfaceFit fitSurface(const QVector<QVector<QVector3D>>& groups, bool sphere) {
     Eigen::Vector3d mean = Eigen::Vector3d::Zero();
     qsizetype count = 0;
     for (const auto& group : groups) {
@@ -66,9 +99,11 @@ QString fitSurface(const QVector<QVector<QVector3D>>& groups, bool sphere) {
         Eigen::Index dominant = 0;
         normal.cwiseAbs().maxCoeff(&dominant);
         if (normal[dominant] < 0) normal = -normal;
-        return QStringLiteral("平面拟合（%1 点）\nRMSE：%2 mm\n法向量：(%3, %4, %5)")
-            .arg(count).arg(std::sqrt(qMax(0.0, variance[0])), 0, 'f', 3)
-            .arg(normal.x(), 0, 'f', 4).arg(normal.y(), 0, 'f', 4).arg(normal.z(), 0, 'f', 4);
+        PointCloudSurfaceFit result;
+        result.count = count;
+        result.center = {mean.x(), mean.y(), mean.z()};
+        result.normal = {normal.x(), normal.y(), normal.z()};
+        return finishSurfaceFit(result, groups);
     }
 
     // Solve the centered algebraic fit, then minimize radial residuals in scaled coordinates.
@@ -131,10 +166,12 @@ QString fitSurface(const QVector<QVector<QVector3D>>& groups, bool sphere) {
 
     const Eigen::Vector3d center = mean + scale * model.head<3>();
     const double radius = scale * model[3];
-    return QStringLiteral("球面拟合（%1 点）\nRMSE：%2 mm\n直径：%3 mm\n半径：%4 mm\n球心：%5")
-        .arg(count).arg(scale * std::sqrt(error), 0, 'f', 3)
-        .arg(2.0 * radius, 0, 'f', 3).arg(radius, 0, 'f', 3)
-        .arg(dimensions(center.x(), center.y(), center.z()));
+    PointCloudSurfaceFit result;
+    result.count = count;
+    result.sphere = true;
+    result.center = {center.x(), center.y(), center.z()};
+    result.radius = radius;
+    return finishSurfaceFit(result, groups);
 }
 }
 
@@ -179,14 +216,16 @@ MeasurementPage::MeasurementPage(PointCloudPreviewDialog* preview) : QWidget(pre
     copy_->setObjectName(QStringLiteral("measurementCopyButton"));
     saveEdited_ = new QPushButton(QStringLiteral("另存编辑后 PLY…"), this);
     saveEdited_->setObjectName(QStringLiteral("pointCloudSaveEditedButton"));
+    export_ = new QPushButton(QStringLiteral("导出拟合 CSV…"), this);
+    export_->setObjectName(QStringLiteral("measurementExportButton"));
     for (auto* button : {latest_, fit_, undo_, clear_, copy_, saveEdited_,
-                         selectRegion_, clearRegion_, deleteRegion_}) button->setAutoDefault(false);
+                         selectRegion_, clearRegion_, deleteRegion_, export_}) button->setAutoDefault(false);
     layout->addWidget(mode_);
     layout->addWidget(fitScope_);
     layout->addWidget(selectRegion_);
     layout->addWidget(clearRegion_);
     layout->addWidget(selectionInfo_);
-    for (auto* button : {fit_, undo_, clear_, copy_, deleteRegion_, saveEdited_, latest_}) layout->addWidget(button);
+    for (auto* button : {fit_, undo_, clear_, copy_, export_, deleteRegion_, saveEdited_, latest_}) layout->addWidget(button);
 
     bounds_ = new QLabel(this);
     bounds_->setObjectName(QStringLiteral("measurementBoundsLabel"));
@@ -204,7 +243,7 @@ MeasurementPage::MeasurementPage(PointCloudPreviewDialog* preview) : QWidget(pre
     auto* viewer = preview_->viewer();
     connect(preview_, &PointCloudPreviewDialog::toolPanelToggled, this, [this](bool expanded) {
         expanded_ = expanded;
-        clearPoints();
+        updateResult();
         if (expanded) QTimer::singleShot(0, this, [this] {
             if (expanded_ && isVisible()) mode_->showPopup();
         });
@@ -226,6 +265,7 @@ MeasurementPage::MeasurementPage(PointCloudPreviewDialog* preview) : QWidget(pre
     connect(clear_, &QPushButton::clicked, this, &MeasurementPage::clearPoints);
     connect(fit_, &QPushButton::clicked, this, &MeasurementPage::fitCloud);
     connect(saveEdited_, &QPushButton::clicked, this, &MeasurementPage::saveEditedCloud);
+    connect(export_, &QPushButton::clicked, this, &MeasurementPage::chooseFitCsv);
     connect(undo_, &QPushButton::clicked, this, [this] {
         if (points_.isEmpty()) return;
         points_.removeLast();
@@ -259,30 +299,33 @@ void MeasurementPage::clearPoints() {
     points_.clear();
     result_->clear();
     copy_->setEnabled(false);
+    preview_->viewer()->clearSurfaceFit();
     updateResult();
 }
 
 void MeasurementPage::fitCloud() {
-    auto* watcher = new QFutureWatcher<QString>(this);
+    auto* watcher = new QFutureWatcher<PointCloudSurfaceFit>(this);
     fitWatcher_ = watcher;
     const auto revision = cloudRevision_;
     const bool sphere = mode_->currentData().toInt() == kSphereFit;
     const bool selected = fitScope_->currentData().toBool();
-    connect(watcher, &QFutureWatcher<QString>::finished, this, [this, watcher, revision, sphere, selected] {
-        const QString result = watcher->result();
+    connect(watcher, &QFutureWatcher<PointCloudSurfaceFit>::finished, this, [this, watcher, revision, sphere, selected] {
+        const auto result = watcher->result();
         watcher->deleteLater();
         fitWatcher_ = nullptr;
         if (revision == cloudRevision_) {
-            result_->setText(result.isEmpty()
+            preview_->viewer()->setSurfaceFit(result, selected);
+            result_->setText(result.count == 0
                 ? (sphere ? QStringLiteral("无法稳定拟合球面，请使用覆盖较广的非共面球面点。")
                           : QStringLiteral("无法拟合平面，请使用非共线的平面点。"))
-                : (selected ? QStringLiteral("拟合范围：框选区域\n") : QStringLiteral("拟合范围：当前显示点云\n")) + result);
-            copy_->setEnabled(!result.isEmpty());
+                : (selected ? QStringLiteral("拟合范围：框选区域\n") : QStringLiteral("拟合范围：当前显示点云\n")) + fitDescription(result));
+            copy_->setEnabled(result.count > 0);
         }
         updateResult();
     });
     const auto groups = selected ? preview_->viewer()->selectedPointGroups() : preview_->viewer()->visiblePointGroups();
     result_->setText(selected ? QStringLiteral("正在拟合选区…") : QStringLiteral("正在拟合当前点云…"));
+    preview_->viewer()->clearSurfaceFit();
     copy_->setEnabled(false);
     updateResult();
     watcher->setFuture(QtConcurrent::run([groups, sphere] { return fitSurface(groups, sphere); }));
@@ -305,6 +348,54 @@ void MeasurementPage::saveEditedCloud() {
         result_->setText(QStringLiteral("已另存编辑后点云：%1").arg(QDir::toNativeSeparators(path)));
     } catch (const std::exception& error) {
         result_->setText(QStringLiteral("保存失败：%1").arg(QString::fromUtf8(error.what())));
+    }
+}
+
+void MeasurementPage::exportFitCsv(const QString& path) const {
+    const auto& fit = preview_->viewer()->surfaceFit();
+    if (fit.count == 0) throw std::runtime_error("No current fit to export");
+    if (!path.endsWith(QStringLiteral(".csv"), Qt::CaseInsensitive))
+        throw std::runtime_error("Choose a CSV filename");
+    const auto number = [](double value) { return QString::number(value, 'g', 17); };
+    const auto& c = fit.center;
+    const auto& n = fit.normal;
+    const double offset = -(n[0]*c[0]+n[1]*c[1]+n[2]*c[2]);
+    QStringList values{
+        preview_->pointCloudPath(), fit.sphere ? QStringLiteral("sphere") : QStringLiteral("plane"),
+        fitScope_->currentData().toBool() ? QStringLiteral("selected") : QStringLiteral("visible"),
+        QString::number(fit.count), number(fit.rmse), number(fit.minimumResidual), number(fit.maximumResidual),
+        number(c[0]), number(c[1]), number(c[2]),
+        fit.sphere ? QString() : number(n[0]), fit.sphere ? QString() : number(n[1]),
+        fit.sphere ? QString() : number(n[2]), fit.sphere ? QString() : number(offset),
+        fit.sphere ? number(fit.radius) : QString(), fit.sphere ? number(2*fit.radius) : QString(),
+        number(fit.colorLimit()), fit.sphere ? QStringLiteral("radial_outward_positive") : QStringLiteral("oriented_plane_normal")
+    };
+    for (auto& value : values) {
+        value.replace(QLatin1Char('"'), QStringLiteral("\"\""));
+        value = QLatin1Char('"') + value + QLatin1Char('"');
+    }
+    const QString header = QStringLiteral("source_file,fit_type,scope,point_count,rmse_mm,min_residual_mm,max_residual_mm,"
+        "center_x_mm,center_y_mm,center_z_mm,normal_x,normal_y,normal_z,plane_offset_mm,radius_mm,diameter_mm,"
+        "color_limit_mm,residual_definition\r\n");
+    const QByteArray contents = QByteArray::fromHex("efbbbf") + (header + values.join(QLatin1Char(',')) + QStringLiteral("\r\n")).toUtf8();
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly) || file.write(contents) != contents.size() || !file.commit())
+        throw std::runtime_error(file.errorString().toStdString());
+}
+
+void MeasurementPage::chooseFitCsv() {
+    QFileDialog dialog(this, QStringLiteral("导出拟合结果"));
+    dialog.setAcceptMode(QFileDialog::AcceptSave);
+    dialog.setNameFilter(QStringLiteral("CSV 表格 (*.csv)"));
+    dialog.setDefaultSuffix(QStringLiteral("csv"));
+    dialog.selectFile(QStringLiteral("fit_result.csv"));
+    if (dialog.exec() != QDialog::Accepted) return;
+    const auto path = dialog.selectedFiles().constFirst();
+    try {
+        exportFitCsv(path);
+        result_->setText(fitDescription(preview_->viewer()->surfaceFit()) + QStringLiteral("\nCSV 已导出：%1").arg(QFileInfo(path).fileName()));
+    } catch (const std::exception& error) {
+        result_->setText(QStringLiteral("CSV 导出失败：%1").arg(QString::fromUtf8(error.what())));
     }
 }
 
@@ -342,6 +433,8 @@ void MeasurementPage::updateResult() {
     saveEdited_->setVisible(deleting || edited);
     saveEdited_->setEnabled(edited && count > 0);
     fit_->setVisible(fitting);
+    export_->setVisible(fitting);
+    export_->setEnabled(viewer->surfaceFit().count > 0);
     fit_->setText(selectedScope ? QStringLiteral("拟合选区") : QStringLiteral("拟合当前点云"));
     fit_->setEnabled(fitting && fitCount >= minimumFitPoints && !fitWatcher_);
     viewer->setRegionSelectionEnabled(expanded_ && !measuring && selectRegion_->isChecked());

@@ -2,6 +2,7 @@
 #include "led_current_dialog.h"
 #include "main_window.h"
 #include "mesh_page.h"
+#include "measurement_page.h"
 #include "point_cloud_data.h"
 #include "point_cloud_preview.h"
 #include "point_cloud_viewer.h"
@@ -17,6 +18,7 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFontDatabase>
+#include <QFrame>
 #include <QGridLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
@@ -675,9 +677,12 @@ int main(int argc, char *argv[]) {
         auto* measureUndo = measurement->findChild<QPushButton*>("measurementUndoButton");
         auto* measureCopy = measurement->findChild<QPushButton*>("measurementCopyButton");
         auto* measureFit = measurement->findChild<QPushButton*>("measurementFitButton");
+        auto* measureExport = measurement->findChild<QPushButton*>("measurementExportButton");
+        auto* measurementColors = previewPage->findChild<QComboBox*>("colorModeCombo");
         auto* saveEdited = measurement->findChild<QPushButton*>("pointCloudSaveEditedButton");
         check(measureMode && measureResult && measureBounds && measureCoordinates &&
-              measureUndo && measureCopy && measureFit && saveEdited, "preview measurement and editing controls");
+              measureUndo && measureCopy && measureFit && measureExport && saveEdited && measurementColors,
+              "preview measurement and editing controls");
         previewTools->click();
         check(!measurement->isHidden(), "preview tools expand without switching tabs");
         auto* measureViewer = viewer;
@@ -747,9 +752,22 @@ int main(int argc, char *argv[]) {
               measureResult->text().contains(QStringLiteral("RMSE：0.125 mm")) &&
               measureResult->text().contains(QStringLiteral("0.6000, 0.8000")),
               "plane fit uses orthogonal residuals from visible groups only");
+        check(measureViewer->colorMode() == 4 && measureExport->isEnabled() &&
+              measurementColors->currentText() == QStringLiteral("拟合偏差") &&
+              std::abs(measureViewer->surfaceFit().rmse - 0.125) < 1e-4 &&
+              measureViewer->surfaceFit().minimumResidual < -0.124 &&
+              measureViewer->surfaceFit().maximumResidual > 0.124,
+              "plane fit enables signed deviation coloring and CSV export");
+        const auto planeCsv = taskInputs.filePath(QStringLiteral("plane_fit.csv"));
+        static_cast<MeasurementPage*>(measurement)->exportFitCsv(planeCsv);
+        QFile planeCsvFile(planeCsv);
+        check(planeCsvFile.open(QIODevice::ReadOnly) &&
+              planeCsvFile.readAll().contains("normal_x,normal_y,normal_z,plane_offset_mm"),
+              "plane CSV records its oriented model");
 
         measureMode->setCurrentIndex(measureMode->findText(QStringLiteral("球面拟合")));
-        check(!measureCopy->isEnabled(), "changing fit mode clears the result");
+        check(!measureCopy->isEnabled() && !measureExport->isEnabled() && measureViewer->surfaceFit().count == 0 &&
+              measureViewer->colorMode() == 0, "changing fit mode clears the result and deviation colors");
         PointCloudGroupData sphere;
         const QVector3D center(12, -7, 550);
         for (const auto& axis : {QVector3D(1, 0, 0), QVector3D(0, 1, 0), QVector3D(0, 0, 1)}) {
@@ -766,13 +784,40 @@ int main(int argc, char *argv[]) {
               "sphere fit reports geometric RMSE, diameter and center");
         measureCopy->click();
         check(QApplication::clipboard()->text() == measureResult->text(), "copy includes the full fit result");
+        const auto sphereCsvSource = taskInputs.filePath(QStringLiteral("sphere,测量.ply"));
+        saveCleanedPointCloud(sphereCsvSource, sphere);
+        previewPage->openPointCloud(sphereCsvSource);
+        check(waitFor([&] { return measureViewer->pointCount() == sphere.points.size(); }), "load named CSV source");
+        measureFit->click();
+        check(waitFor([&] { return measureExport->isEnabled(); }) &&
+              std::abs(measureViewer->surfaceFit().radius - 10.25) < 1e-8 &&
+              std::abs(measureViewer->surfaceFit().minimumResidual + 0.25) < 1e-8 &&
+              std::abs(measureViewer->surfaceFit().maximumResidual - 0.25) < 1e-8,
+              "sphere residuals are radial and positive outside");
+        const auto sphereCsv = taskInputs.filePath(QStringLiteral("sphere_fit.csv"));
+        previewPathEdit->setText(QStringLiteral("unloaded_path.ply"));
+        static_cast<MeasurementPage*>(measurement)->exportFitCsv(sphereCsv);
+        QFile sphereCsvFile(sphereCsv);
+        check(sphereCsvFile.open(QIODevice::ReadOnly), "open exported sphere CSV");
+        const auto csvContents = QString::fromUtf8(sphereCsvFile.readAll());
+        check(csvContents.contains(QLatin1Char('"') + QFileInfo(sphereCsvSource).absoluteFilePath() + QLatin1Char('"')) &&
+              csvContents.contains(QStringLiteral("\"sphere\",\"visible\",\"12\"")) &&
+              csvContents.contains(QStringLiteral("radial_outward_positive")),
+              "CSV quotes comma and Unicode paths and records the loaded source");
+        bool refusedPlyExport = false;
+        try { static_cast<MeasurementPage*>(measurement)->exportFitCsv(sphereCsvSource); }
+        catch (const std::exception&) { refusedPlyExport = true; }
+        check(refusedPlyExport && loadPlyPointCloud(sphereCsvSource).points == sphere.points,
+              "CSV export cannot overwrite a PLY source");
+        previewPathEdit->setText(sphereCsvSource);
 
         measureFit->click();
         PointCloudGroupData coplanar;
         coplanar.points = {{-10, -10, 500}, {-10, 10, 500}, {10, -10, 500}, {10, 10, 500}};
         measureViewer->setGroups({coplanar});
         check(waitFor([&] { return measureFit->isEnabled(); }) && !measureCopy->isEnabled() &&
-              !measureResult->text().contains(QStringLiteral("20.500 mm")),
+              !measureResult->text().contains(QStringLiteral("20.500 mm")) && !measureExport->isEnabled() &&
+              measureViewer->surfaceFit().count == 0,
               "a fit that finishes after a cloud change is discarded");
         measureFit->click();
         check(waitFor([&] { return measureFit->isEnabled(); }) && !measureCopy->isEnabled() &&
@@ -1005,6 +1050,12 @@ int main(int argc, char *argv[]) {
                                           measureBounds->height() >= measureBounds->heightForWidth(measureBounds->width()); }),
                       "sidebar shows all wrapped measurement lines");
                 std::cout << measureResult->text().toUtf8().constData() << '\n';
+                check(viewer->findChild<QFrame*>("fitDeviationLegend") &&
+                      viewer->findChild<QFrame*>("fitDeviationLegend")->isVisible() &&
+                      viewer->findChild<QLabel*>("deviationMaximum")->text().startsWith(QLatin1Char('+')),
+                      "millimetre deviation legend is visible in the native view");
+                static_cast<MeasurementPage*>(measurement)->exportFitCsv(
+                    QFileInfo(QString::fromLocal8Bit(argv[2])).absolutePath() + QStringLiteral("/fit_result.csv"));
             }
             check(viewer->isVisible() && !viewer->grabFramebuffer().isNull(),
                   "embedded preview produces an OpenGL framebuffer");

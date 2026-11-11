@@ -157,6 +157,27 @@ int main(int argc, char* argv[]) {
             check(coloredPixels > 30, "framebuffer contains rendered RGB points");
             const auto screenshot = argc > 2 ? QString::fromLocal8Bit(argv[2]) : temp.filePath("preview.png");
             check(frame.save(screenshot), "save rendered framebuffer");
+            PointCloudGroupData deviationCloud;
+            deviationCloud.points = {{-5, 0, -0.1f}, {0, 0, 0}, {5, 0, 0.1f}};
+            viewer->setGroups({deviationCloud});
+            PointCloudSurfaceFit fit;
+            fit.count = 3;
+            fit.normal = {0, 0, 1};
+            fit.minimumResidual = -0.1;
+            fit.maximumResidual = 0.1;
+            viewer->setSurfaceFit(fit, false);
+            const auto deviationFrame = viewer->grabFramebuffer();
+            QVector<QColor> deviationPixels;
+            for (const auto& point : deviationCloud.points) {
+                const auto pixel = viewer->projectPoint(point);
+                deviationPixels.append(deviationFrame.pixelColor(
+                    qRound(pixel.x()*deviationFrame.width()/viewer->width()),
+                    qRound(pixel.y()*deviationFrame.height()/viewer->height())));
+            }
+            check(deviationPixels[0].blue() > deviationPixels[0].red()+100 &&
+                  deviationPixels[2].red() > deviationPixels[2].blue()+100 &&
+                  std::abs(deviationPixels[1].red()-deviationPixels[1].blue()) < 5,
+                  "OpenGL deviation colors are blue, neutral, red for negative, zero, positive distances");
             reset->click();
             check(viewer->colorMode() == 0 && axes->isChecked() && size->value() == 2, "reset controls");
             dialog.openPointCloud(invalid);

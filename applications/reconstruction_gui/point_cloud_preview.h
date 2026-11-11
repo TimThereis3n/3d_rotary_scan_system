@@ -23,6 +23,7 @@ public:
     void refreshPointCloud(const QString& path);
     void setToolPanel(QWidget* panel);
     PointCloudViewer* viewer() const { return viewer_; }
+    QString pointCloudPath() const { return loadedPath_; }
 
 signals:
     void toolPanelToggled(bool expanded);
@@ -41,6 +42,7 @@ private:
     QString loadMessage_ = QStringLiteral("未加载点云");
     QString loadingPath_;
     QString queuedPath_;
+    QString loadedPath_;
     bool embedded_ = false;
     PointCloudViewer* viewer_ = nullptr;
     QComboBox* groupCombo_ = nullptr;

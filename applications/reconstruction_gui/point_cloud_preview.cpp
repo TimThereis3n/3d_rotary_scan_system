@@ -11,10 +11,12 @@
 #include <QHBoxLayout>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QPixmap>
 #include <QScrollArea>
 #include <QShortcut>
 #include <QSlider>
 #include <QStyle>
+#include <QStandardItemModel>
 #include <QToolButton>
 #include <QtConcurrent/QtConcurrentRun>
 
@@ -29,6 +31,9 @@ PointCloudPreviewDialog::PointCloudPreviewDialog(QWidget* parent, bool embedded)
     ui_->viewerHelpLabel->setWordWrap(true);
     ui_->bottomLayout->setStretch(0, 1);
     ui_->filePathEdit->setReadOnly(false);
+    ui_->colorModeCombo->addItem(QStringLiteral("拟合偏差"));
+    auto* colorItems = qobject_cast<QStandardItemModel*>(ui_->colorModeCombo->model());
+    colorItems->item(3)->setEnabled(false);
     for (auto* button : findChildren<QPushButton*>()) button->setAutoDefault(false);
     if (embedded_) {
         setWindowFlags(Qt::Widget);
@@ -58,6 +63,14 @@ PointCloudPreviewDialog::PointCloudPreviewDialog(QWidget* parent, bool embedded)
         updateControlSummary();
     });
     connect(viewer_, &PointCloudViewer::viewChanged, this, &PointCloudPreviewDialog::updateControlSummary);
+    connect(viewer_, &PointCloudViewer::surfaceFitChanged, this, [this, colorItems] {
+        const bool valid = viewer_->surfaceFit().count > 0;
+        const QSignalBlocker blocker(ui_->colorModeCombo);
+        colorItems->item(3)->setEnabled(valid);
+        if (valid && viewer_->colorMode() == 4) ui_->colorModeCombo->setCurrentIndex(3);
+        else if (ui_->colorModeCombo->currentIndex() == 3) ui_->colorModeCombo->setCurrentIndex(0);
+        updateControlSummary();
+    });
 
     connect(loadWatcher_, &QFutureWatcher<PointCloudLoadResult>::finished,
             this, &PointCloudPreviewDialog::finishPointCloudLoad);
@@ -172,6 +185,7 @@ void PointCloudPreviewDialog::updateFileInfo(const QString& path) {
         return;
     }
     const QFileInfo info(path);
+    loadedPath_.clear();
     groupCombo_->hide();
     if (!info.isFile()) {
         ui_->openFileButton->setEnabled(true);
@@ -222,6 +236,7 @@ void PointCloudPreviewDialog::finishPointCloudLoad() {
         }
         groupCombo_->setVisible(result.grouped);
         viewer_->setGroups(std::move(result.groups));
+        loadedPath_ = info.absoluteFilePath();
         loadMessage_ = result.message;
         ui_->fileInfoLabel->setText(QStringLiteral("文件：%1    有效点数：%2    大小：%3 KB")
             .arg(info.fileName()).arg(viewer_->visiblePointCount())
@@ -239,7 +254,7 @@ void PointCloudPreviewDialog::finishPointCloudLoad() {
 void PointCloudPreviewDialog::applyViewerControls() {
     if (!viewer_) return;
     const int comboIndex = ui_->colorModeCombo->currentIndex();
-    const int colorMode = comboIndex == 0 ? 0 : comboIndex == 1 ? 2 : 3;
+    const int colorMode = comboIndex == 0 ? 0 : comboIndex == 1 ? 2 : comboIndex == 2 ? 3 : 4;
     viewer_->setAxesVisible(ui_->showAxesCheck->isChecked());
     viewer_->setColorMode(colorMode);
     viewer_->setPointSize(ui_->pointSizeSlider->value());
@@ -265,7 +280,7 @@ void PointCloudPreviewDialog::saveScreenshot() {
     const auto path = QFileDialog::getSaveFileName(this, QStringLiteral("保存点云视图截图"),
         QStringLiteral("point_cloud_preview.png"), QStringLiteral("PNG 图像 (*.png);;JPEG 图像 (*.jpg *.jpeg)"));
     if (path.isEmpty()) return;
-    const auto image = viewer_->grabFramebuffer();
+    const auto image = viewer_->grab();
     if (image.isNull() || !image.save(path)) {
         ui_->fileInfoLabel->setText(QStringLiteral("截图保存失败：%1").arg(path));
     } else {

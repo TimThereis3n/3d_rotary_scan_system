@@ -12,6 +12,7 @@
 #include <QVector>
 #include <QColor>
 #include <QMatrix4x4>
+#include <array>
 
 class QMouseEvent;
 class QKeyEvent;
@@ -23,6 +24,20 @@ struct PointCloudGroupData {
     QVector<QVector3D> points;
     QVector<quint32> colors;
     bool hasColor = false;
+};
+
+struct PointCloudSurfaceFit {
+    qsizetype count = 0;
+    bool sphere = false;
+    std::array<double, 3> center{};
+    std::array<double, 3> normal{};
+    double radius = 0.0;
+    double rmse = 0.0;
+    double minimumResidual = 0.0;
+    double maximumResidual = 0.0;
+
+    double residual(const QVector3D& point) const;
+    double colorLimit() const;
 };
 
 class PointCloudViewer final : public QOpenGLWidget, protected QOpenGLFunctions {
@@ -37,6 +52,9 @@ public:
     void setVisibleGroups(const QSet<int>& indices);
     void setColorMode(int mode);
     int colorMode() const;
+    void setSurfaceFit(const PointCloudSurfaceFit& fit, bool selectedOnly);
+    void clearSurfaceFit();
+    const PointCloudSurfaceFit& surfaceFit() const { return surfaceFit_; }
     void setPointSize(int size);
     void setAxesVisible(bool visible);
     void setDarkBackground(bool dark);
@@ -72,6 +90,7 @@ signals:
     void visibleCloudChanged();
     void pointPicked(QVector3D point);
     void selectionChanged();
+    void surfaceFitChanged();
 
 protected:
     void initializeGL() override;
@@ -91,6 +110,7 @@ private:
     void selectPointAt(const QPointF& pixel, bool subtract);
     void removePoints(const QVector<qsizetype>& indices);
     void selectRegion(const QRect& rectangle, bool subtract);
+    bool resetSurfaceFit();
     void refreshEditedCloud();
     void rebuildVertices();
     void cleanupGL();
@@ -126,6 +146,8 @@ private:
     bool regionSelectionEnabled_ = false;
     bool selectingRegion_ = false;
     bool subtractingRegion_ = false;
+    PointCloudSurfaceFit surfaceFit_;
+    bool fitSelectedOnly_ = false;
     QVector<QVector3D> landmarks_;
     QVector<int> landmarkNumbers_;
     bool connectLandmarks_ = false;

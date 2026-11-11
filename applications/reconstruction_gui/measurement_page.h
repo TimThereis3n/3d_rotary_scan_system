@@ -9,17 +9,20 @@ class QComboBox;
 template <typename T> class QFutureWatcher;
 class QLabel;
 class QPushButton;
+struct PointCloudSurfaceFit;
 
 class MeasurementPage final : public QWidget {
 public:
     explicit MeasurementPage(PointCloudPreviewDialog* preview);
     void setLatestPointCloud(const QString& path);
+    void exportFitCsv(const QString& path) const;
 
 private:
     void addPoint(const QVector3D& point);
     void clearPoints();
     void fitCloud();
     void saveEditedCloud();
+    void chooseFitCsv();
     void updateResult();
 
     PointCloudPreviewDialog* preview_ = nullptr;
@@ -37,9 +40,10 @@ private:
     QPushButton* selectRegion_ = nullptr;
     QPushButton* clearRegion_ = nullptr;
     QPushButton* deleteRegion_ = nullptr;
+    QPushButton* export_ = nullptr;
     QLabel* selectionInfo_ = nullptr;
     bool expanded_ = false;
-    QFutureWatcher<QString>* fitWatcher_ = nullptr;
+    QFutureWatcher<PointCloudSurfaceFit>* fitWatcher_ = nullptr;
     quint64 cloudRevision_ = 0;
     QString latestPath_;
     QVector<QVector3D> points_;
