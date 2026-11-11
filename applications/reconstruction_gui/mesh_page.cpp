@@ -82,7 +82,7 @@ MeshPage::MeshPage(QWidget* parent) : QWidget(parent) {
     body->addWidget(sidebar);
     viewer_ = new PointCloudViewer(this); viewer_->setObjectName(QStringLiteral("meshViewer"));
     body->addWidget(viewer_,1); layout->addLayout(body,1);
-    status_ = new QLabel(QStringLiteral("选择点云后生成网格。左键旋转，右键平移，滚轮缩放。"),this);
+    status_ = new QLabel(QStringLiteral("选择点云后生成网格。") + PointCloudViewer::navigationHelp(),this);
     status_->setObjectName(QStringLiteral("meshStatusLabel")); status_->setWordWrap(true); layout->addWidget(status_);
     watcher_ = new QFutureWatcher<MeshResult>(this);
     connect(browse_, &QPushButton::clicked, this, [this] {

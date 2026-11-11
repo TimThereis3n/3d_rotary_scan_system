@@ -162,6 +162,7 @@ MeasurementPage::MeasurementPage(PointCloudPreviewDialog* preview) : QWidget(pre
     selectRegion_ = new QPushButton(QStringLiteral("框选区域"), this);
     selectRegion_->setObjectName(QStringLiteral("measurementSelectRegionButton"));
     selectRegion_->setCheckable(true);
+    selectRegion_->setChecked(true);
     clearRegion_ = new QPushButton(QStringLiteral("清空选区"), this);
     clearRegion_->setObjectName(QStringLiteral("measurementClearRegionButton"));
     deleteRegion_ = new QPushButton(QStringLiteral("删除选中点"), this);
@@ -176,18 +177,16 @@ MeasurementPage::MeasurementPage(PointCloudPreviewDialog* preview) : QWidget(pre
     clear_ = new QPushButton(QStringLiteral("清空选点"), this);
     copy_ = new QPushButton(QStringLiteral("复制结果"), this);
     copy_->setObjectName(QStringLiteral("measurementCopyButton"));
-    undoDelete_ = new QPushButton(QStringLiteral("撤销删点"), this);
-    undoDelete_->setObjectName(QStringLiteral("pointCloudUndoDeleteButton"));
     saveEdited_ = new QPushButton(QStringLiteral("另存编辑后 PLY…"), this);
     saveEdited_->setObjectName(QStringLiteral("pointCloudSaveEditedButton"));
-    for (auto* button : {latest_, fit_, undo_, clear_, copy_, undoDelete_, saveEdited_,
+    for (auto* button : {latest_, fit_, undo_, clear_, copy_, saveEdited_,
                          selectRegion_, clearRegion_, deleteRegion_}) button->setAutoDefault(false);
     layout->addWidget(mode_);
     layout->addWidget(fitScope_);
     layout->addWidget(selectRegion_);
     layout->addWidget(clearRegion_);
     layout->addWidget(selectionInfo_);
-    for (auto* button : {fit_, undo_, clear_, copy_, deleteRegion_, undoDelete_, saveEdited_, latest_}) layout->addWidget(button);
+    for (auto* button : {fit_, undo_, clear_, copy_, deleteRegion_, saveEdited_, latest_}) layout->addWidget(button);
 
     bounds_ = new QLabel(this);
     bounds_->setObjectName(QStringLiteral("measurementBoundsLabel"));
@@ -212,7 +211,10 @@ MeasurementPage::MeasurementPage(PointCloudPreviewDialog* preview) : QWidget(pre
     });
     connect(viewer, &PointCloudViewer::pointPicked, this, &MeasurementPage::addPoint);
     connect(viewer, &PointCloudViewer::visibleCloudChanged, this, &MeasurementPage::clearPoints);
-    connect(viewer, &PointCloudViewer::selectionChanged, this, &MeasurementPage::clearPoints);
+    connect(viewer, &PointCloudViewer::selectionChanged, this, [this, viewer] {
+        if (viewer->selectedPointCount() > 0) fitScope_->setCurrentIndex(1);
+        clearPoints();
+    });
     connect(mode_, &QComboBox::currentIndexChanged, this, &MeasurementPage::clearPoints);
     connect(fitScope_, &QComboBox::currentIndexChanged, this, &MeasurementPage::clearPoints);
     connect(selectRegion_, &QPushButton::toggled, this, [this](bool enabled) {
@@ -223,7 +225,6 @@ MeasurementPage::MeasurementPage(PointCloudPreviewDialog* preview) : QWidget(pre
     connect(deleteRegion_, &QPushButton::clicked, viewer, &PointCloudViewer::removeSelectedPoints);
     connect(clear_, &QPushButton::clicked, this, &MeasurementPage::clearPoints);
     connect(fit_, &QPushButton::clicked, this, &MeasurementPage::fitCloud);
-    connect(undoDelete_, &QPushButton::clicked, viewer, &PointCloudViewer::undoPointRemoval);
     connect(saveEdited_, &QPushButton::clicked, this, &MeasurementPage::saveEditedCloud);
     connect(undo_, &QPushButton::clicked, this, [this] {
         if (points_.isEmpty()) return;
@@ -324,6 +325,7 @@ void MeasurementPage::updateResult() {
     const bool selectedScope = fitScope_->currentData().toBool();
     const auto selectedCount = viewer->selectedPointCount();
     const auto fitCount = selectedScope ? selectedCount : count;
+    const bool edited = viewer->canUndoPointRemoval();
     const int minimumFitPoints = required == kSphereFit ? 4 : 3;
     fitScope_->setVisible(fitting);
     selectRegion_->setVisible(!measuring);
@@ -331,14 +333,14 @@ void MeasurementPage::updateResult() {
     clearRegion_->setVisible(!measuring);
     clearRegion_->setEnabled(selectedCount > 0);
     selectionInfo_->setVisible(!measuring);
-    selectionInfo_->setText(QStringLiteral("已选 %1 点\nShift + 左键拖动框选，包含前后表面。再次框选替换选区。").arg(selectedCount));
+    selectionInfo_->setText(QStringLiteral("已选 %1 点\n左键框选，Ctrl + 左键取消框内选择，Del 删除选区。包含前后表面。").arg(selectedCount));
     deleteRegion_->setVisible(deleting);
     deleteRegion_->setEnabled(selectedCount > 0 && viewer->hasSingleVisibleGroup());
     undo_->setVisible(measuring);
     clear_->setVisible(measuring);
     copy_->setVisible(!deleting);
-    undoDelete_->setVisible(deleting);
-    saveEdited_->setVisible(deleting);
+    saveEdited_->setVisible(deleting || edited);
+    saveEdited_->setEnabled(edited && count > 0);
     fit_->setVisible(fitting);
     fit_->setText(selectedScope ? QStringLiteral("拟合选区") : QStringLiteral("拟合当前点云"));
     fit_->setEnabled(fitting && fitCount >= minimumFitPoints && !fitWatcher_);
@@ -349,7 +351,7 @@ void MeasurementPage::updateResult() {
         if (result_->text().isEmpty()) {
             if (deleting) {
                 result_->setText(viewer->hasSingleVisibleGroup()
-                    ? QStringLiteral("可框选后删除选中点。关闭“框选区域”后，Shift + 左键删除单点。")
+                    ? QStringLiteral("选点后按 Del 删除。关闭“框选区域”后，左键选择单点。")
                     : QStringLiteral("请打开 PLY 或切换到单个点云组后删点。"));
             } else {
                 result_->setText(fitCount >= minimumFitPoints
@@ -360,9 +362,6 @@ void MeasurementPage::updateResult() {
         coordinates_->clear();
         coordinates_->hide();
         viewer->setLandmarks({}, {});
-        const bool edited = deleting && viewer->canUndoPointRemoval();
-        undoDelete_->setEnabled(edited);
-        saveEdited_->setEnabled(edited && count > 0);
         return;
     }
     const bool complete = points_.size() == required;
@@ -378,7 +377,7 @@ void MeasurementPage::updateResult() {
     } else if (complete) {
         result_->setText(QStringLiteral("点坐标"));
     } else {
-        result_->setText(QStringLiteral("按住 Shift 并左键选点（%1/%2）%3").arg(points_.size()).arg(required)
+        result_->setText(QStringLiteral("左键选点（%1/%2）%3").arg(points_.size()).arg(required)
             .arg(required == 3 ? QStringLiteral("，第 2 点为角顶点") : QString()));
     }
 

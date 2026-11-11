@@ -36,7 +36,7 @@ ManualAlignmentPage::ManualAlignmentPage(QWidget* parent) : QWidget(parent) {
     auto* root=new QVBoxLayout(this);
     auto* instructions=new QLabel(QStringLiteral(
         "规则物体手动对齐：导入多组 PLY → 选择参考和待对齐组 → 按同一编号选择对应点 → 计算并预览 → 确认本组。\n"
-        "Shift + 左键选点；左键旋转、右键平移、滚轮缩放。至少 3 对不共线点，建议分散选择 4～6 对。参考固定，待对齐组移动。"));
+        "左键选点；%1。至少 3 对不共线点，建议分散选择 4～6 对。参考固定，待对齐组移动。").arg(PointCloudViewer::navigationHelp()));
     instructions->setWordWrap(true); root->addWidget(instructions);
     auto* toolbar=new QHBoxLayout;
     import_=button(QStringLiteral("添加多组 PLY…"),"manualImportButton",toolbar);

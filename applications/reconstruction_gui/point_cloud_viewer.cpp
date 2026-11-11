@@ -1,6 +1,8 @@
 #include "point_cloud_viewer.h"
 
 #include <QMouseEvent>
+#include <QKeyEvent>
+#include <QKeySequence>
 #include <QOpenGLContext>
 #include <QPainter>
 #include <QRubberBand>
@@ -11,6 +13,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <iterator>
 
 namespace {
 constexpr qsizetype kDisplayBudget = 2000000;
@@ -165,12 +168,18 @@ QPointF PointCloudViewer::projectPoint(const QVector3D& point, bool* visible) co
     return {(clip.x()/clip.w()+1)*width()/2.0, (1-clip.y()/clip.w())*height()/2.0};
 }
 
+QString PointCloudViewer::navigationHelp() {
+    return QStringLiteral("中键：旋转 | Alt + 中键：平移 | Shift + 右键：缩放 | 滚轮：缩放");
+}
+
 void PointCloudViewer::setPickingEnabled(bool enabled) {
     pickingEnabled_ = enabled;
-    setToolTip(regionSelectionEnabled_ ? QStringLiteral("Shift + 左键拖动框选，包含框内前后表面的全部点。")
+    const auto selection = regionSelectionEnabled_
+        ? QStringLiteral("左键：框选 | Ctrl + 左键：取消框内选择 | Del：删除选区。包含前后表面。\n")
         : !enabled ? QString() : pointRemovalEnabled_
-        ? QStringLiteral("Shift + 左键删除单点，可在工具区撤销。")
-        : QStringLiteral("Shift + 左键选点；左键拖动旋转，右键拖动平移，滚轮缩放。编号标记可透视显示。"));
+        ? QStringLiteral("左键选择单点，Ctrl + 左键取消选择，Del 删除选中点。\n")
+        : QStringLiteral("左键拾取表面点。编号标记可透视显示。\n");
+    setToolTip(selection + navigationHelp());
 }
 void PointCloudViewer::setPointRemovalEnabled(bool enabled) { pointRemovalEnabled_ = enabled; }
 
@@ -210,8 +219,7 @@ void PointCloudViewer::clearRegionSelection() {
     emit selectionChanged();
 }
 
-void PointCloudViewer::selectRegion(const QRect& rectangle) {
-    selectedPoints_.clear();
+void PointCloudViewer::selectRegion(const QRect& rectangle, bool subtract) {
     const auto mvp = viewProjection();
     for (int g = 0; g < groups_.size(); ++g) {
         if (!visibleGroups_.contains(g)) continue;
@@ -224,7 +232,16 @@ void PointCloudViewer::selectRegion(const QRect& rectangle) {
             const QPointF pixel((clip.x()/clip.w()+1)*width()/2.0, (1-clip.y()/clip.w())*height()/2.0);
             if (QRectF(rectangle).contains(pixel)) selected.append(i);
         }
-        if (!selected.isEmpty()) selectedPoints_.insert(g, std::move(selected));
+        const auto previous = selectedPoints_.value(g);
+        QVector<qsizetype> combined;
+        combined.reserve(subtract ? previous.size() : qMin(points.size(), previous.size()+selected.size()));
+        if (subtract) {
+            std::set_difference(previous.cbegin(), previous.cend(), selected.cbegin(), selected.cend(), std::back_inserter(combined));
+        } else {
+            std::set_union(previous.cbegin(), previous.cend(), selected.cbegin(), selected.cend(), std::back_inserter(combined));
+        }
+        if (combined.isEmpty()) selectedPoints_.remove(g);
+        else selectedPoints_.insert(g, std::move(combined));
     }
     rebuildVertices();
     update();
@@ -277,7 +294,7 @@ void PointCloudViewer::undoPointRemoval() {
     refreshEditedCloud();
 }
 
-void PointCloudViewer::removePointAt(const QPointF& pixel) {
+void PointCloudViewer::selectPointAt(const QPointF& pixel, bool subtract) {
     if (!hasSingleVisibleGroup()) return;
     const qsizetype vertex = pickVertex(pixel);
     if (vertex < 0) return;
@@ -286,7 +303,17 @@ void PointCloudViewer::removePointAt(const QPointF& pixel) {
     if (group.hasColor && group.colors.size() != group.points.size()) return;
     // Match rebuildVertices' deterministic sampling for the single visible group.
     const qsizetype index = vertex * group.points.size() / vertices_.size();
-    removePoints({index});
+    auto& selected = selectedPoints_[groupIndex];
+    const auto found = std::lower_bound(selected.begin(), selected.end(), index);
+    if (subtract) {
+        if (found != selected.end() && *found == index) selected.erase(found);
+    } else if (found == selected.end() || *found != index) {
+        selected.insert(found, index);
+    }
+    if (selected.isEmpty()) selectedPoints_.remove(groupIndex);
+    rebuildVertices();
+    update();
+    emit selectionChanged();
 }
 
 void PointCloudViewer::removePoints(const QVector<qsizetype>& indices) {
@@ -522,19 +549,22 @@ void PointCloudViewer::updateBounds() {
 
 void PointCloudViewer::mousePressEvent(QMouseEvent* event) {
     lastMouse_ = event->pos();
+    setFocus(Qt::MouseFocusReason);
     if (regionSelectionEnabled_ && triangles_.isEmpty() && event->button() == Qt::LeftButton &&
-        (event->modifiers() & Qt::ShiftModifier)) {
+        (event->modifiers() == Qt::NoModifier || event->modifiers() == Qt::ControlModifier)) {
         selectingRegion_ = true;
+        subtractingRegion_ = event->modifiers().testFlag(Qt::ControlModifier);
         selectionStart_ = event->pos();
         selectionBand_->setGeometry(QRect(selectionStart_, QSize()));
         selectionBand_->show();
         event->accept();
         return;
     }
-    if (pickingEnabled_ && event->button() == Qt::LeftButton && (event->modifiers() & Qt::ShiftModifier)) {
+    if (pickingEnabled_ && event->button() == Qt::LeftButton &&
+        (event->modifiers() == Qt::NoModifier || event->modifiers() == Qt::ControlModifier)) {
         if (pointRemovalEnabled_) {
-            removePointAt(event->position());
-        } else {
+            selectPointAt(event->position(), event->modifiers().testFlag(Qt::ControlModifier));
+        } else if (event->modifiers() == Qt::NoModifier) {
             QVector3D point;
             if (pickPoint(event->position(), point)) emit pointPicked(point);
         }
@@ -550,17 +580,18 @@ void PointCloudViewer::mouseMoveEvent(QMouseEvent* event) {
     }
     const QPoint delta = event->pos() - lastMouse_;
     lastMouse_ = event->pos();
-    if (pickingEnabled_ && (event->modifiers() & Qt::ShiftModifier)) { event->accept(); return; }
-    if (event->buttons() & Qt::LeftButton) {
+    if ((event->buttons() & Qt::MiddleButton) && event->modifiers() == Qt::NoModifier) {
         yaw_ += delta.x() * 0.5f;
         pitch_ = qBound(-90.0f, pitch_ + delta.y() * 0.5f, 90.0f);
-    } else if (event->buttons() & Qt::RightButton) {
+    } else if ((event->buttons() & Qt::MiddleButton) && event->modifiers() == Qt::AltModifier) {
         QMatrix4x4 orientation;
         orientation.rotate(pitch_, 1, 0, 0);
         orientation.rotate(yaw_, 0, 1, 0);
         orientation.rotate(180, 1, 0, 0);
         const float scale = distance_ * 0.77f / qMax(1, height());
         center_ += orientation.inverted().mapVector(QVector3D(-delta.x()*scale, delta.y()*scale, 0));
+    } else if ((event->buttons() & Qt::RightButton) && event->modifiers() == Qt::ShiftModifier) {
+        distance_ = qBound(0.1f, distance_ * float(std::exp(double(delta.y()) * 0.01)), 100000.0f);
     }
     update();
     event->accept();
@@ -570,11 +601,31 @@ void PointCloudViewer::mouseReleaseEvent(QMouseEvent* event) {
         selectingRegion_ = false;
         selectionBand_->hide();
         const auto rectangle = QRect(selectionStart_, event->pos()).normalized().intersected(rect());
-        if (rectangle.width() >= 3 && rectangle.height() >= 3) selectRegion(rectangle);
+        if (rectangle.width() >= 3 && rectangle.height() >= 3) selectRegion(rectangle, subtractingRegion_);
+        else selectPointAt(event->position(), subtractingRegion_);
         event->accept();
         return;
     }
     QOpenGLWidget::mouseReleaseEvent(event);
+}
+void PointCloudViewer::keyPressEvent(QKeyEvent* event) {
+    if (event->matches(QKeySequence::Undo) && !event->isAutoRepeat()) {
+        undoPointRemoval();
+        event->accept();
+        return;
+    }
+    if (event->key() == Qt::Key_Delete && event->modifiers() == Qt::NoModifier && !event->isAutoRepeat()) {
+        removeSelectedPoints();
+        event->accept();
+        return;
+    }
+    if (event->key() == Qt::Key_Escape && selectingRegion_) {
+        selectingRegion_ = false;
+        selectionBand_->hide();
+        event->accept();
+        return;
+    }
+    QOpenGLWidget::keyPressEvent(event);
 }
 void PointCloudViewer::wheelEvent(QWheelEvent* event) {
     distance_ *= std::pow(0.88f, event->angleDelta().y() / 120.0f);

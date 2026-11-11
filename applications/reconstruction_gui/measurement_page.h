@@ -33,7 +33,6 @@ private:
     QPushButton* clear_ = nullptr;
     QPushButton* copy_ = nullptr;
     QPushButton* fit_ = nullptr;
-    QPushButton* undoDelete_ = nullptr;
     QPushButton* saveEdited_ = nullptr;
     QPushButton* selectRegion_ = nullptr;
     QPushButton* clearRegion_ = nullptr;

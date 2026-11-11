@@ -14,6 +14,7 @@
 #include <QMatrix4x4>
 
 class QMouseEvent;
+class QKeyEvent;
 class QWheelEvent;
 class QRubberBand;
 
@@ -55,6 +56,7 @@ public:
     QVector3D minimum() const;
     QVector3D maximum() const;
     void setPickingEnabled(bool enabled);
+    static QString navigationHelp();
     void setPointRemovalEnabled(bool enabled);
     bool hasSingleVisibleGroup() const;
     bool canUndoPointRemoval() const;
@@ -79,15 +81,16 @@ protected:
     void mouseMoveEvent(QMouseEvent* event) override;
     void mouseReleaseEvent(QMouseEvent* event) override;
     void wheelEvent(QWheelEvent* event) override;
+    void keyPressEvent(QKeyEvent* event) override;
 
 private:
     struct Vertex { float x, y, z, r, g, b, a; };
     struct Range { int first = 0; int count = 0; };
     struct RemovedPoint { qsizetype index; QVector3D point; quint32 color; };
     qsizetype pickVertex(const QPointF& pixel) const;
-    void removePointAt(const QPointF& pixel);
+    void selectPointAt(const QPointF& pixel, bool subtract);
     void removePoints(const QVector<qsizetype>& indices);
-    void selectRegion(const QRect& rectangle);
+    void selectRegion(const QRect& rectangle, bool subtract);
     void refreshEditedCloud();
     void rebuildVertices();
     void cleanupGL();
@@ -122,6 +125,7 @@ private:
     QPoint selectionStart_;
     bool regionSelectionEnabled_ = false;
     bool selectingRegion_ = false;
+    bool subtractingRegion_ = false;
     QVector<QVector3D> landmarks_;
     QVector<int> landmarkNumbers_;
     bool connectLandmarks_ = false;

@@ -196,8 +196,8 @@ int main(int argc,char* argv[]) {
             check(visible && picking.pickPoint(pixel,point) && point==QVector3D(0,0,0),"frontmost pick avoids hidden back points");
             check(!picking.pickPoint(QPointF(-20,-20),point),"empty/outside picking");
             bool emitted=false; QObject::connect(&picking,&PointCloudViewer::pointPicked,[&](QVector3D p) { emitted=p==QVector3D(0,0,0); });
-            QMouseEvent press(QEvent::MouseButtonPress,pixel,pixel,Qt::LeftButton,Qt::LeftButton,Qt::ShiftModifier);
-            QApplication::sendEvent(&picking,&press); check(emitted,"Shift-click invokes picking signal");
+            QMouseEvent press(QEvent::MouseButtonPress,pixel,pixel,Qt::LeftButton,Qt::LeftButton,Qt::NoModifier);
+            QApplication::sendEvent(&picking,&press); check(emitted,"left-click invokes picking signal");
             picking.setLandmarks({QVector3D(0,0,0)},{1});
             const auto annotated=picking.grabFramebuffer(); int orange=0;
             for (int y=0;y<annotated.height();++y) for (int x=0;x<annotated.width();++x) {

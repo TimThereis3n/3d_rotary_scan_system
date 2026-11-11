@@ -12,6 +12,7 @@
 #include <QLineEdit>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QShortcut>
 #include <QSlider>
 #include <QStyle>
 #include <QToolButton>
@@ -25,6 +26,8 @@
 PointCloudPreviewDialog::PointCloudPreviewDialog(QWidget* parent, bool embedded)
     : QDialog(parent), embedded_(embedded), ui_(new Ui::PointCloudPreviewDialog) {
     ui_->setupUi(this);
+    ui_->viewerHelpLabel->setWordWrap(true);
+    ui_->bottomLayout->setStretch(0, 1);
     ui_->filePathEdit->setReadOnly(false);
     for (auto* button : findChildren<QPushButton*>()) button->setAutoDefault(false);
     if (embedded_) {
@@ -93,6 +96,13 @@ PointCloudPreviewDialog::~PointCloudPreviewDialog() {
 }
 
 void PointCloudPreviewDialog::setToolPanel(QWidget* panel) {
+    auto* undo = new QShortcut(QKeySequence::Undo, this);
+    undo->setContext(Qt::WidgetWithChildrenShortcut);
+    undo->setEnabled(viewer_->canUndoPointRemoval());
+    connect(undo, &QShortcut::activated, viewer_, &PointCloudViewer::undoPointRemoval);
+    connect(viewer_, &PointCloudViewer::visibleCloudChanged, undo, [this, undo] {
+        undo->setEnabled(viewer_->canUndoPointRemoval());
+    });
     auto* toggle = new QToolButton(this);
     toggle->setObjectName(QStringLiteral("pointCloudToolsToggle"));
     toggle->setText(QStringLiteral("测量 / 编辑"));
@@ -246,9 +256,9 @@ void PointCloudPreviewDialog::updateControlSummary() {
         return;
     }
     ui_->viewerHelpLabel->setText(QStringLiteral(
-        "%1  |  点数：%2  |  %3  |  着色：%4  |  点大小：%5  |  左键旋转、右键平移、滚轮缩放")
+        "%1  |  点数：%2  |  %3  |  着色：%4  |  点大小：%5\n左键：选择区域 | Ctrl + 左键：取消选择 | Del：删除选区 | %6")
         .arg(loadMessage_).arg(points).arg(axes).arg(mode)
-        .arg(ui_->pointSizeSlider->value()));
+        .arg(ui_->pointSizeSlider->value()).arg(PointCloudViewer::navigationHelp()));
 }
 
 void PointCloudPreviewDialog::saveScreenshot() {

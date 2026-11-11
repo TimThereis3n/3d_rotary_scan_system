@@ -675,10 +675,9 @@ int main(int argc, char *argv[]) {
         auto* measureUndo = measurement->findChild<QPushButton*>("measurementUndoButton");
         auto* measureCopy = measurement->findChild<QPushButton*>("measurementCopyButton");
         auto* measureFit = measurement->findChild<QPushButton*>("measurementFitButton");
-        auto* undoDelete = measurement->findChild<QPushButton*>("pointCloudUndoDeleteButton");
         auto* saveEdited = measurement->findChild<QPushButton*>("pointCloudSaveEditedButton");
         check(measureMode && measureResult && measureBounds && measureCoordinates &&
-              measureUndo && measureCopy && measureFit && undoDelete && saveEdited, "preview measurement and editing controls");
+              measureUndo && measureCopy && measureFit && saveEdited, "preview measurement and editing controls");
         previewTools->click();
         check(!measurement->isHidden(), "preview tools expand without switching tabs");
         auto* measureViewer = viewer;
@@ -691,8 +690,18 @@ int main(int argc, char *argv[]) {
             bool visible = false;
             const auto pixel = measureViewer->projectPoint(point, &visible);
             check(visible, "measurement test point is visible");
-            QMouseEvent click(QEvent::MouseButtonPress, pixel, pixel, Qt::LeftButton, Qt::LeftButton, Qt::ShiftModifier);
+            QMouseEvent click(QEvent::MouseButtonPress, pixel, pixel, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+            QMouseEvent release(QEvent::MouseButtonRelease, pixel, pixel, Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
             QApplication::sendEvent(measureViewer, &click);
+            QApplication::sendEvent(measureViewer, &release);
+        };
+        const auto deleteSelection = [&] {
+            QKeyEvent key(QEvent::KeyPress, Qt::Key_Delete, Qt::NoModifier);
+            QApplication::sendEvent(measureViewer, &key);
+        };
+        const auto undoDeletion = [&] {
+            QKeyEvent key(QEvent::KeyPress, Qt::Key_Z, Qt::ControlModifier);
+            QApplication::sendEvent(measureViewer, &key);
         };
         const QVector3D a(3, 4, 0), b(0, 0, 0), c(-4, 3, 12);
         pick(b);
@@ -700,7 +709,7 @@ int main(int argc, char *argv[]) {
         check(measureViewer->landmarkCount() == 1 && !measureCopy->isEnabled(), "duplicate picks do not advance");
         pick(a);
         check(measureViewer->landmarkCount() == 2 && measureCopy->isEnabled() &&
-              measureResult->text().contains(QStringLiteral("5.000 mm")), "Shift-click distance uses 3D coordinates");
+              measureResult->text().contains(QStringLiteral("5.000 mm")), "left-click distance uses 3D coordinates");
         measureCopy->click();
         check(QApplication::clipboard()->text().contains(QStringLiteral("5.000 mm")), "copy includes measured distance");
         measureUndo->click();
@@ -784,10 +793,13 @@ int main(int argc, char *argv[]) {
         check(measureViewer->pointCount() == 3, "collapsed tools do not delete points");
         previewTools->click();
         pick(b);
+        check(measureViewer->pointCount() == 3 && measureViewer->selectedPointCount() == 1,
+              "left click selects a point before deletion");
+        deleteSelection();
         const auto edited = measureViewer->editedVisibleCloud();
         check(measureViewer->pointCount() == 2 && edited.points == QVector<QVector3D>{a, c} &&
               edited.colors == QVector<quint32>{editCloud.colors[0], editCloud.colors[2]} &&
-              undoDelete->isEnabled() && saveEdited->isEnabled(), "delete targets one point and preserves other RGB values");
+              measureViewer->canUndoPointRemoval() && saveEdited->isEnabled(), "delete targets one point and preserves other RGB values");
         const auto editOutput = taskInputs.filePath(QStringLiteral("edit_output.ply"));
         saveEditedPointCloud(editOutput, edited);
         const auto reloadedEdit = loadPlyPointCloud(editOutput);
@@ -798,12 +810,13 @@ int main(int argc, char *argv[]) {
         catch (const std::exception&) { refusedOverwrite = true; }
         check(refusedOverwrite && loadPlyPointCloud(editSource).points == editCloud.points,
               "edited PLY cannot overwrite the source");
-        undoDelete->click();
-        check(measureViewer->pointCount() == 3 && !undoDelete->isEnabled() && !saveEdited->isEnabled(),
+        undoDeletion();
+        check(measureViewer->pointCount() == 3 && !measureViewer->canUndoPointRemoval() && !saveEdited->isEnabled(),
               "undo restores the deleted point and clears the edit");
         pick(b);
+        deleteSelection();
         previewPage->openPointCloud(editSource);
-        check(waitFor([&] { return measureViewer->pointCount() == 3; }) && !undoDelete->isEnabled(),
+        check(waitFor([&] { return measureViewer->pointCount() == 3; }) && !measureViewer->canUndoPointRemoval(),
               "opening a cloud clears its previous edit history");
 
         auto* fitScope = measurement->findChild<QComboBox*>("measurementFitScopeCombo");
@@ -812,11 +825,11 @@ int main(int argc, char *argv[]) {
         auto* deleteRegion = measurement->findChild<QPushButton*>("pointCloudDeleteRegionButton");
         auto* selectedInfo = measurement->findChild<QLabel*>("measurementSelectionLabel");
         check(fitScope && selectRegion && clearRegion && deleteRegion && selectedInfo, "region selection controls");
-        const auto dragRegion = [&](const QRect& rectangle) {
+        const auto dragRegion = [&](const QRect& rectangle, Qt::KeyboardModifiers modifiers = Qt::NoModifier) {
             const QPointF start(rectangle.topLeft()), end(rectangle.bottomRight());
-            QMouseEvent press(QEvent::MouseButtonPress, start, start, Qt::LeftButton, Qt::LeftButton, Qt::ShiftModifier);
-            QMouseEvent move(QEvent::MouseMove, end, end, Qt::NoButton, Qt::LeftButton, Qt::ShiftModifier);
-            QMouseEvent release(QEvent::MouseButtonRelease, end, end, Qt::LeftButton, Qt::NoButton, Qt::ShiftModifier);
+            QMouseEvent press(QEvent::MouseButtonPress, start, start, Qt::LeftButton, Qt::LeftButton, modifiers);
+            QMouseEvent move(QEvent::MouseMove, end, end, Qt::NoButton, Qt::LeftButton, modifiers);
+            QMouseEvent release(QEvent::MouseButtonRelease, end, end, Qt::LeftButton, Qt::NoButton, modifiers);
             QApplication::sendEvent(measureViewer, &press);
             QApplication::sendEvent(measureViewer, &move);
             QApplication::sendEvent(measureViewer, &release);
@@ -826,7 +839,8 @@ int main(int argc, char *argv[]) {
         planeWithBackground.points.append({100, 80, 530});
         measureViewer->setGroups({planeWithBackground, hidden});
         measureViewer->resetView();
-        selectRegion->click();
+        selectRegion->setChecked(true);
+        fitScope->setCurrentIndex(1);
         check(fitScope->currentData().toBool() && !measureFit->isEnabled(), "selected scope requires a nonempty region");
         QRect planeRectangle;
         for (const auto& point : plane.points) planeRectangle |= QRect(measureViewer->projectPoint(point).toPoint(), QSize(1, 1));
@@ -868,9 +882,21 @@ int main(int argc, char *argv[]) {
         const auto middle = measureViewer->projectPoint(layered.points[1]).toPoint();
         dragRegion(QRect(middle-QPoint(12, 12), middle+QPoint(12, 12)));
         check(measureViewer->selectedPointCount() == 3, "region includes overlapping front and back points");
+        dragRegion(measureViewer->rect());
+        check(measureViewer->selectedPointCount() == 5, "left marquee adds to the current selection without duplicates");
+        dragRegion(QRect(middle-QPoint(12, 12), middle+QPoint(12, 12)), Qt::ControlModifier);
+        check(measureViewer->selectedPointCount() == 2, "Ctrl marquee subtracts front and back points");
+        dragRegion(measureViewer->rect(), Qt::ControlModifier);
+        check(measureViewer->selectedPointCount() == 0, "Ctrl marquee can cancel the entire selection");
+        dragRegion(QRect(middle-QPoint(12, 12), middle+QPoint(12, 12)));
+        deleteSelection();
+        check(measureViewer->visiblePointCount() == 2 && measureViewer->canUndoPointRemoval(),
+              "Del edits a selected fit region that Ctrl+Z can restore");
+        undoDeletion();
+        dragRegion(QRect(middle-QPoint(12, 12), middle+QPoint(12, 12)));
         measureMode->setCurrentIndex(measureMode->findText(QStringLiteral("删除点")));
         check(measureViewer->selectedPointCount() == 3 && deleteRegion->isEnabled(), "region survives a tool change");
-        deleteRegion->click();
+        deleteSelection();
         const auto batchEdit = measureViewer->editedVisibleCloud();
         check(batchEdit.points == QVector<QVector3D>{layered.points[0], layered.points[4]} &&
               batchEdit.colors == QVector<quint32>{layered.colors[0], layered.colors[4]} &&
@@ -878,23 +904,47 @@ int main(int argc, char *argv[]) {
         const auto batchOutput = taskInputs.filePath(QStringLiteral("batch_edit.ply"));
         saveEditedPointCloud(batchOutput, batchEdit);
         check(loadPlyPointCloud(batchOutput).points == batchEdit.points, "batch edit exports the retained points");
-        undoDelete->click();
+        undoDeletion();
         check(measureViewer->visiblePointGroups()[0] == layered.points &&
-              !undoDelete->isEnabled(), "one undo restores the entire batch");
-        selectRegion->click();
+              !measureViewer->canUndoPointRemoval(), "one undo restores the entire batch");
+        selectRegion->setChecked(false);
         pick(layered.points[0]);
+        deleteSelection();
         check(measureViewer->visiblePointCount() == 4, "single deletion remains available");
-        selectRegion->click();
+        selectRegion->setChecked(true);
         dragRegion(measureViewer->rect());
         check(measureViewer->selectedPointCount() == 4, "full viewport selects all retained points");
         deleteRegion->click();
         check(measureViewer->pointCount() == 1 && measureViewer->visiblePointCount() == 0 &&
-              undoDelete->isEnabled() && !saveEdited->isEnabled(), "deleting the whole visible group can be undone");
-        undoDelete->click();
-        check(measureViewer->visiblePointCount() == 4 && undoDelete->isEnabled() &&
+              measureViewer->canUndoPointRemoval() && !saveEdited->isEnabled(), "deleting the whole visible group can be undone");
+        undoDeletion();
+        check(measureViewer->visiblePointCount() == 4 && measureViewer->canUndoPointRemoval() &&
               measureViewer->editedVisibleCloud().colors == layered.colors.mid(1), "batch undo restores RGB and retains earlier history");
-        undoDelete->click();
+        undoDeletion();
         check(measureViewer->visiblePointGroups()[0] == layered.points, "mixed single and batch undo restores original order");
+        const auto dragView = [&](Qt::MouseButton button, Qt::KeyboardModifiers modifiers, const QPoint& delta) {
+            const QPointF start(measureViewer->rect().center());
+            const QPointF end = start + QPointF(delta);
+            QMouseEvent press(QEvent::MouseButtonPress, start, start, button, button, modifiers);
+            QMouseEvent move(QEvent::MouseMove, end, end, Qt::NoButton, button, modifiers);
+            QMouseEvent release(QEvent::MouseButtonRelease, end, end, button, Qt::NoButton, modifiers);
+            QApplication::sendEvent(measureViewer, &press);
+            QApplication::sendEvent(measureViewer, &move);
+            QApplication::sendEvent(measureViewer, &release);
+        };
+        measureViewer->resetView();
+        const auto beforeNavigation = measureViewer->projectPoint(layered.points[0]);
+        dragView(Qt::MiddleButton, Qt::NoModifier, {35, 15});
+        check(measureViewer->projectPoint(layered.points[0]) != beforeNavigation, "middle button rotates the view");
+        measureViewer->resetView();
+        dragView(Qt::MiddleButton, Qt::AltModifier, {35, 15});
+        check(measureViewer->projectPoint(layered.points[0]) != beforeNavigation, "Alt and middle button pan the view");
+        measureViewer->resetView();
+        dragView(Qt::RightButton, Qt::ShiftModifier, {0, -25});
+        check(measureViewer->projectPoint(layered.points[0]) != beforeNavigation, "Shift and right button zoom the view");
+        measureViewer->resetView();
+        dragView(Qt::RightButton, Qt::NoModifier, {35, 15});
+        check(measureViewer->projectPoint(layered.points[0]) == beforeNavigation, "plain right drag keeps the view fixed");
         dragRegion(measureViewer->rect());
         measureViewer->setVisibleGroups({1});
         check(measureViewer->selectedPointCount() == 0 && !deleteRegion->isEnabled(), "changing visible groups clears the region");
