@@ -49,6 +49,38 @@ python applications/reconstruction_cpp/validate_common_visibility.py `
 
 运行相关回归：`python -m unittest discover -s applications/reconstruction_cpp -p "test_*.py" -v`。合成验证包含故意的 2 mm、10 mm 错位，检查大残差和“遮挡疑似”确实保留。
 
+### 普通合并与支持融合对比
+
+`compare_fusion_outputs.py` 只读比较已有普通合并和可见性支持融合。依赖与上面诊断相同（NumPy、SciPy、h5py、Matplotlib）。使用相同正交相机、物理比例、光照及点半径生成全场、主体和各人工区域的对比图；估计法向仅用于光照，不平滑 XYZ。对各来源组应用一次保存位姿，读取 `<组名>_visibility.mat` 的 `good/bad/unknown` 分类并追踪未覆盖观测。
+
+先保存区域 JSON；`bounds` 为首组相机锚帧毫米坐标的 `[最小XYZ, 最大XYZ]`，含下界、不含上界。区域 `name` 使用不重复的英文字母、数字、下划线或短横线，保留名 `scene` 和 `object` 不可用。范围由用户显式指定，不是自动解剖分割。例如旧大卫的主体和眼部范围：
+
+```json
+{
+  "object": {"bounds": [[-30, -34, 350], [20, 44, 415]]},
+  "regions": [
+    {"name": "eyes", "label": "眼部附近（人工范围）", "bounds": [[-20, -17, 354], [7, -6, 383]]}
+  ]
+}
+```
+
+```powershell
+python applications/reconstruction_cpp/compare_fusion_outputs.py `
+  --report applications/PST16_CyclicGC/matlab/results/multiview16_measured_20261105/registration/scan_run.json `
+  --cloud-dir applications/PST16_CyclicGC/matlab/results/multiview16_measured_20261105/local_clouds `
+  --fusion-dir applications/PST16_CyclicGC/matlab/results/multiview16_measured_20261105/fusion `
+  --merged applications/PST16_CyclicGC/matlab/results/multiview16_measured_20261105/registration/rotary_icp_merged.ply `
+  --supported applications/PST16_CyclicGC/matlab/results/multiview16_measured_20261105/fusion/fusion_supported.ply `
+  --regions regions.json `
+  --output applications/reconstruction_cpp/build/fusion_comparison_run
+```
+
+打开 `index.html`；完整参数和双向覆盖在 `summary.json`，全部来源组计数在 `source_contributions.csv`，输入哈希在 `input_manifest.json`。`--coverage-mm` 默认 0.5；近邻查询对照完整输出，不限制在裁剪区域内。空间覆盖采用固定零原点 0.2 mm 体素。输出需使用新目录且在源点云目录之外。分析结束时再次核对所有输入哈希。
+
+可选 `--diagnostic-dir applications/reconstruction_cpp/build/common_visibility_run`，追踪前述候选距离 >1 mm 的逐点诊断，输出 `flagged_traces.csv`。会检查诊断所用报告及全部局部点云哈希；不能混用不同扫描或修改后的源数据。
+
+近邻覆盖不是尺寸准确率，也不表示某条原始观测参与了输出；参与情况以保存分类为准。普通/支持输出分别体素平均，不是严格子集，输出点数相减不是被删的原始观测数。来源计数包含跨组重复观测，人工框中可能包含背景。旧大卫对比显示支持输出减少散点，同时眼部存在支持不足造成的覆盖损失；本工具不更改默认融合、阈值、位姿或 GUI。回归命令沿用上面的 `test_*.py`。
+
 ## 一次启动采集、重建与拼接（Windows）
 
 在项目根目录运行：
