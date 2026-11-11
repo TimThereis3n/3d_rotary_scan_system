@@ -35,6 +35,9 @@ struct PointCloudSurfaceFit {
     double rmse = 0.0;
     double minimumResidual = 0.0;
     double maximumResidual = 0.0;
+    // Plane patch coordinates in its tangent basis, covering the fitted points.
+    std::array<double, 3> tangentU{}, tangentV{};
+    std::array<double, 4> planeBounds{}; // min U, max U, min V, max V
 
     double residual(const QVector3D& point) const;
     double colorLimit() const;
@@ -55,6 +58,9 @@ public:
     void setSurfaceFit(const PointCloudSurfaceFit& fit, bool selectedOnly);
     void clearSurfaceFit();
     const PointCloudSurfaceFit& surfaceFit() const { return surfaceFit_; }
+    void setFitGeometryVisible(bool visible);
+    bool fitGeometryVisible() const { return fitGeometryVisible_; }
+    qsizetype fitGeometryVertexCount() const { return fitGeometry_.size(); }
     void setPointSize(int size);
     void setAxesVisible(bool visible);
     void setDarkBackground(bool dark);
@@ -113,6 +119,8 @@ private:
     bool resetSurfaceFit();
     void refreshEditedCloud();
     void rebuildVertices();
+    void rebuildFitGeometry();
+    void updateFitAnnotation();
     void cleanupGL();
     void updateBounds();
     QMatrix4x4 viewProjection() const;
@@ -125,6 +133,11 @@ private:
     QOpenGLShaderProgram program_;
     QOpenGLBuffer vertexBuffer_{QOpenGLBuffer::VertexBuffer};
     QOpenGLBuffer axesBuffer_{QOpenGLBuffer::VertexBuffer};
+    QOpenGLBuffer fitBuffer_{QOpenGLBuffer::VertexBuffer};
+    QVector<Vertex> fitGeometry_;
+    int fitTriangleVertices_ = 0;
+    bool fitGeometryDirty_ = true;
+    bool fitGeometryVisible_ = true;
     QVector3D minimum_, maximum_, center_;
     QPoint lastMouse_;
     float yaw_ = 25.0f;

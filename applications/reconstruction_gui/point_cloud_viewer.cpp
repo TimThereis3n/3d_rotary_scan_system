@@ -66,12 +66,12 @@ void updateDeviationLegend(PointCloudViewer* viewer, bool selectedOnly) {
         outside->setObjectName(QStringLiteral("deviationOutside"));
         layout->addWidget(outside);
     }
-    const auto limit = QString::number(fit.colorLimit(), 'g', 4);
+    const auto limit = QString::number(fit.colorLimit(), 'f', 5);
     auto* minimum = legend->findChild<QLabel*>(QStringLiteral("deviationMinimum"));
     auto* zero = legend->findChild<QLabel*>(QStringLiteral("deviationZero"));
     auto* maximum = legend->findChild<QLabel*>(QStringLiteral("deviationMaximum"));
     minimum->setText(QLatin1Char('-') + limit);
-    zero->setText(QStringLiteral("0"));
+    zero->setText(QStringLiteral("0.00000"));
     zero->setAlignment(Qt::AlignHCenter);
     maximum->setText(QLatin1Char('+') + limit);
     maximum->setAlignment(Qt::AlignRight);
@@ -117,6 +117,8 @@ void PointCloudViewer::cleanupGL() {
     makeCurrent();
     vertexBuffer_.destroy();
     axesBuffer_.destroy();
+    fitBuffer_.destroy();
+    fitGeometryDirty_ = true;
     program_.removeAllShaders();
     initialized_ = false;
     verticesDirty_ = true;
@@ -139,11 +141,12 @@ void PointCloudViewer::initializeGL() {
     if (!program_.addShaderFromSourceCode(QOpenGLShader::Vertex, vertexShader) ||
         !program_.addShaderFromSourceCode(QOpenGLShader::Fragment, fragmentShader) || !program_.link()) {
         renderingError_ = program_.log();
-    } else if (!vertexBuffer_.create() || !axesBuffer_.create()) {
+    } else if (!vertexBuffer_.create() || !axesBuffer_.create() || !fitBuffer_.create()) {
         renderingError_ = QStringLiteral("Cannot create OpenGL vertex buffers");
     } else {
         initialized_ = true;
         verticesDirty_ = true;
+        fitGeometryDirty_ = true;
         renderingError_.clear();
     }
     emit viewChanged();
@@ -158,6 +161,7 @@ void PointCloudViewer::paintGL() {
     const QColor background = darkBackground_ ? QColor(24, 31, 39) : QColor(247, 251, 254);
     glClearColor(float(background.redF()), float(background.greenF()), float(background.blueF()), 1.0f);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    updateFitAnnotation();
     if (!initialized_) {
         QPainter painter(this);
         painter.setPen(Qt::red);
@@ -195,6 +199,28 @@ void PointCloudViewer::paintGL() {
         program_.setAttributeBuffer("color", GL_FLOAT, offsetof(Vertex, r), 4, sizeof(Vertex));
         glDrawArrays(GL_LINES, 0, 6);
         axesBuffer_.release();
+    }
+    if (fitGeometryVisible_ && !fitGeometry_.isEmpty()) {
+        fitBuffer_.bind();
+        if (fitGeometryDirty_) {
+            fitBuffer_.allocate(fitGeometry_.constData(), int(fitGeometry_.size()*sizeof(Vertex)));
+            fitGeometryDirty_ = false;
+        }
+        program_.setAttributeBuffer("position", GL_FLOAT, offsetof(Vertex, x), 3, sizeof(Vertex));
+        program_.setAttributeBuffer("color", GL_FLOAT, offsetof(Vertex, r), 4, sizeof(Vertex));
+        glEnable(GL_BLEND);
+        glBlendEquation(GL_FUNC_ADD);
+        // Keep the widget framebuffer opaque for Qt's window composition.
+        glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
+        glDepthMask(GL_FALSE);
+        glDrawArrays(GL_TRIANGLES, 0, fitTriangleVertices_);
+        // Construction lines are visible through the cloud, like measurement landmarks.
+        glDisable(GL_DEPTH_TEST);
+        glDrawArrays(GL_LINES, fitTriangleVertices_, int(fitGeometry_.size())-fitTriangleVertices_);
+        glEnable(GL_DEPTH_TEST);
+        glDepthMask(GL_TRUE);
+        glDisable(GL_BLEND);
+        fitBuffer_.release();
     }
     program_.disableAttributeArray("position");
     program_.disableAttributeArray("color");
@@ -263,6 +289,7 @@ void PointCloudViewer::setPickingEnabled(bool enabled) {
 void PointCloudViewer::setSurfaceFit(const PointCloudSurfaceFit& fit, bool selectedOnly) {
     surfaceFit_ = fit;
     fitSelectedOnly_ = selectedOnly;
+    rebuildFitGeometry();
     setColorMode(fit.count > 0 ? 4 : 0);
     emit surfaceFitChanged();
 }
@@ -270,10 +297,96 @@ void PointCloudViewer::setSurfaceFit(const PointCloudSurfaceFit& fit, bool selec
 bool PointCloudViewer::resetSurfaceFit() {
     if (surfaceFit_.count == 0) return false;
     surfaceFit_ = {};
+    fitGeometry_.clear();
+    updateFitAnnotation();
     if (colorMode_ == 4) colorMode_ = 0;
     updateDeviationLegend(this, false);
     emit surfaceFitChanged();
     return true;
+}
+
+void PointCloudViewer::setFitGeometryVisible(bool visible) {
+    fitGeometryVisible_ = visible;
+    updateFitAnnotation();
+    update();
+}
+
+void PointCloudViewer::rebuildFitGeometry() {
+    fitGeometry_.clear();
+    fitTriangleVertices_ = 0;
+    fitGeometryDirty_ = true;
+    if (surfaceFit_.count == 0) return;
+    const auto& fit = surfaceFit_;
+    const QVector3D c(float(fit.center[0]), float(fit.center[1]), float(fit.center[2]));
+    const auto append = [this](const QVector3D& p, float alpha) {
+        fitGeometry_.append({p.x(), p.y(), p.z(), 0.05f, 0.65f, 0.55f, alpha});
+    };
+    const auto line = [&](const QVector3D& a, const QVector3D& b) { append(a, 1); append(b, 1); };
+    if (fit.sphere) {
+        constexpr int slices = 48, stacks = 24;
+        const auto point = [&](int i, int j) {
+            const double latitude = M_PI*i/stacks, longitude = 2*M_PI*j/slices;
+            return c + float(fit.radius)*QVector3D(float(std::sin(latitude)*std::cos(longitude)),
+                float(std::sin(latitude)*std::sin(longitude)), float(std::cos(latitude)));
+        };
+        for (int i = 0; i < stacks; ++i) for (int j = 0; j < slices; ++j) {
+            for (const auto& p : {point(i,j), point(i+1,j), point(i+1,j+1),
+                                  point(i,j), point(i+1,j+1), point(i,j+1)}) append(p, 0.10f);
+        }
+        fitTriangleVertices_ = int(fitGeometry_.size());
+        for (int i = 0; i < slices; ++i) {
+            const float a = float(2*M_PI*i/slices), b = float(2*M_PI*(i+1)/slices);
+            const float r = float(fit.radius);
+            line(c+r*QVector3D(std::cos(a),std::sin(a),0), c+r*QVector3D(std::cos(b),std::sin(b),0));
+            line(c+r*QVector3D(std::cos(a),0,std::sin(a)), c+r*QVector3D(std::cos(b),0,std::sin(b)));
+            line(c+r*QVector3D(0,std::cos(a),std::sin(a)), c+r*QVector3D(0,std::cos(b),std::sin(b)));
+        }
+        line(c-QVector3D(float(fit.radius),0,0), c+QVector3D(float(fit.radius),0,0));
+        const float cross = float(fit.radius)*0.06f;
+        line(c-QVector3D(0,cross,0), c+QVector3D(0,cross,0));
+        line(c-QVector3D(0,0,cross), c+QVector3D(0,0,cross));
+    } else {
+        const QVector3D u(float(fit.tangentU[0]),float(fit.tangentU[1]),float(fit.tangentU[2]));
+        const QVector3D v(float(fit.tangentV[0]),float(fit.tangentV[1]),float(fit.tangentV[2]));
+        const auto& b = fit.planeBounds;
+        const QVector3D corners[] = {c+float(b[0])*u+float(b[2])*v, c+float(b[1])*u+float(b[2])*v,
+                                    c+float(b[1])*u+float(b[3])*v, c+float(b[0])*u+float(b[3])*v};
+        for (int i : {0,1,2,0,2,3}) append(corners[i], 0.18f);
+        fitTriangleVertices_ = int(fitGeometry_.size());
+        for (int i = 0; i < 4; ++i) line(corners[i],corners[(i+1)%4]);
+        const QVector3D n(float(fit.normal[0]),float(fit.normal[1]),float(fit.normal[2]));
+        const float length = float(qMax(b[1]-b[0],b[3]-b[2]))*0.18f;
+        const auto tip = c+length*n;
+        line(c,tip);
+        line(tip,tip-length*0.2f*n+length*0.08f*u);
+        line(tip,tip-length*0.2f*n-length*0.08f*u);
+    }
+}
+
+void PointCloudViewer::updateFitAnnotation() {
+    auto* label = findChild<QLabel*>(QStringLiteral("fitGeometryAnnotation"));
+    if (!fitGeometryVisible_ || surfaceFit_.count == 0 || vertices_.isEmpty()) {
+        if (label) label->hide();
+        return;
+    }
+    if (!label) {
+        label = new QLabel(this);
+        label->setObjectName(QStringLiteral("fitGeometryAnnotation"));
+        label->setAttribute(Qt::WA_TransparentForMouseEvents);
+        label->setStyleSheet(QStringLiteral("color: #006b59; background: rgba(255,255,255,225); padding: 4px; border-radius: 3px;"));
+    }
+    const auto& c = surfaceFit_.center;
+    bool visible = false;
+    const auto pixel = projectPoint(QVector3D(float(c[0]),float(c[1]),float(c[2])), &visible);
+    if (!visible) { label->hide(); return; }
+    label->setText(surfaceFit_.sphere
+        ? QStringLiteral("球心 (%1, %2, %3) mm\n直径 %4 mm").arg(c[0],0,'f',5).arg(c[1],0,'f',5).arg(c[2],0,'f',5).arg(2*surfaceFit_.radius,0,'f',5)
+        : QStringLiteral("拟合平面 · 箭头为正法向"));
+    label->adjustSize();
+    label->move(qBound(0,qRound(pixel.x())+12,qMax(0,width()-label->width())),
+                qBound(0,qRound(pixel.y())+12,qMax(0,height()-label->height())));
+    label->show();
+    label->raise();
 }
 
 void PointCloudViewer::clearSurfaceFit() {

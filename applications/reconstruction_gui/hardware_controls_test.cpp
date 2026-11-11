@@ -35,6 +35,7 @@
 #include <QSettings>
 #include <QSpinBox>
 #include <QTabWidget>
+#include <QTableWidget>
 #include <QTemporaryDir>
 #include <QThread>
 #include <QToolButton>
@@ -678,16 +679,18 @@ int main(int argc, char *argv[]) {
         auto* measureCopy = measurement->findChild<QPushButton*>("measurementCopyButton");
         auto* measureFit = measurement->findChild<QPushButton*>("measurementFitButton");
         auto* measureExport = measurement->findChild<QPushButton*>("measurementExportButton");
+        auto* showGeometry = measurement->findChild<QCheckBox*>("measurementShowGeometryCheck");
+        auto* recordsButton = measurement->findChild<QPushButton*>("measurementRecordsButton");
         auto* measurementColors = previewPage->findChild<QComboBox*>("colorModeCombo");
         auto* saveEdited = measurement->findChild<QPushButton*>("pointCloudSaveEditedButton");
         check(measureMode && measureResult && measureBounds && measureCoordinates &&
-              measureUndo && measureCopy && measureFit && measureExport && saveEdited && measurementColors,
+              measureUndo && measureCopy && measureFit && measureExport && showGeometry && recordsButton && saveEdited && measurementColors,
               "preview measurement and editing controls");
         previewTools->click();
         check(!measurement->isHidden(), "preview tools expand without switching tabs");
         auto* measureViewer = viewer;
         check(waitFor([&] { return measureViewer->pointCount() == 3; }) &&
-              measureBounds->text().contains(QStringLiteral("X 7.000   Y 4.000   Z 12.000 mm")),
+              measureBounds->text().contains(QStringLiteral("X 7.00000   Y 4.00000   Z 12.00000 mm")),
               "measurement bounds use all visible points");
         measureViewer->resize(640, 480);
         measureViewer->resetView();
@@ -714,9 +717,9 @@ int main(int argc, char *argv[]) {
         check(measureViewer->landmarkCount() == 1 && !measureCopy->isEnabled(), "duplicate picks do not advance");
         pick(a);
         check(measureViewer->landmarkCount() == 2 && measureCopy->isEnabled() &&
-              measureResult->text().contains(QStringLiteral("5.000 mm")), "left-click distance uses 3D coordinates");
+              measureResult->text().contains(QStringLiteral("5.00000 mm")), "left-click distance uses 3D coordinates");
         measureCopy->click();
-        check(QApplication::clipboard()->text().contains(QStringLiteral("5.000 mm")), "copy includes measured distance");
+        check(QApplication::clipboard()->text().contains(QStringLiteral("5.00000 mm")), "copy includes measured distance");
         measureUndo->click();
         check(measureViewer->landmarkCount() == 1 && !measureCopy->isEnabled(), "undo clears the completed result");
         measureMode->setCurrentIndex(measureMode->findData(3));
@@ -724,10 +727,10 @@ int main(int argc, char *argv[]) {
         pick(b);
         pick(c);
         check(measureViewer->landmarkCount() == 3 &&
-              measureResult->text().contains(QStringLiteral("90.000°")), "angle uses the second point as vertex");
+              measureResult->text().contains(QStringLiteral("90.00000°")), "angle uses the second point as vertex");
         measureMode->setCurrentIndex(measureMode->findData(1));
         pick(c);
-        check(measureCopy->isEnabled() && measureCoordinates->text().contains(QStringLiteral("X -4.000   Y 3.000   Z 12.000 mm")),
+        check(measureCopy->isEnabled() && measureCoordinates->text().contains(QStringLiteral("X -4.00000   Y 3.00000   Z 12.00000 mm")),
               "point coordinate mode shows the selected vertex");
         previewPage->openPointCloud(missingPreview);
         check(measureViewer->landmarkCount() == 0 && measureViewer->pointCount() == 0 && !measureCopy->isEnabled(),
@@ -749,8 +752,8 @@ int main(int argc, char *argv[]) {
         measureFit->click();
         check(waitFor([&] { return measureCopy->isEnabled(); }) &&
               measureResult->text().contains(QStringLiteral("8 点")) &&
-              measureResult->text().contains(QStringLiteral("RMSE：0.125 mm")) &&
-              measureResult->text().contains(QStringLiteral("0.6000, 0.8000")),
+              measureResult->text().contains(QStringLiteral("RMSE：0.12500 mm")) &&
+              measureResult->text().contains(QStringLiteral("0.60000, 0.80000")),
               "plane fit uses orthogonal residuals from visible groups only");
         check(measureViewer->colorMode() == 4 && measureExport->isEnabled() &&
               measurementColors->currentText() == QStringLiteral("拟合偏差") &&
@@ -758,6 +761,20 @@ int main(int argc, char *argv[]) {
               measureViewer->surfaceFit().minimumResidual < -0.124 &&
               measureViewer->surfaceFit().maximumResidual > 0.124,
               "plane fit enables signed deviation coloring and CSV export");
+        const auto& planeModel = measureViewer->surfaceFit();
+        const QVector3D planeNormal(float(planeModel.normal[0]),float(planeModel.normal[1]),float(planeModel.normal[2]));
+        const QVector3D planeU(float(planeModel.tangentU[0]),float(planeModel.tangentU[1]),float(planeModel.tangentU[2]));
+        const QVector3D planeV(float(planeModel.tangentV[0]),float(planeModel.tangentV[1]),float(planeModel.tangentV[2]));
+        check(measureViewer->fitGeometryVertexCount() == 20 && showGeometry->isChecked() &&
+              std::abs(QVector3D::dotProduct(planeNormal,planeU)) < 1e-6 &&
+              std::abs(QVector3D::dotProduct(planeNormal,planeV)) < 1e-6 &&
+              std::abs(planeModel.planeBounds[1]-planeModel.planeBounds[0]-20) < 1e-4 &&
+              std::abs(planeModel.planeBounds[3]-planeModel.planeBounds[2]-16) < 1e-4,
+              "plane patch covers fitted points in an orthogonal tangent basis");
+        showGeometry->setChecked(false);
+        check(!measureViewer->fitGeometryVisible() && measureViewer->surfaceFit().count == 8,
+              "geometry visibility preserves the fit");
+        showGeometry->setChecked(true);
         const auto planeCsv = taskInputs.filePath(QStringLiteral("plane_fit.csv"));
         static_cast<MeasurementPage*>(measurement)->exportFitCsv(planeCsv);
         QFile planeCsvFile(planeCsv);
@@ -778,9 +795,9 @@ int main(int argc, char *argv[]) {
         measureViewer->setGroups({sphere});
         measureFit->click();
         check(waitFor([&] { return measureCopy->isEnabled(); }) &&
-              measureResult->text().contains(QStringLiteral("RMSE：0.250 mm")) &&
-              measureResult->text().contains(QStringLiteral("直径：20.500 mm")) &&
-              measureResult->text().contains(QStringLiteral("X 12.000   Y -7.000   Z 550.000 mm")),
+              measureResult->text().contains(QStringLiteral("RMSE：0.25000 mm")) &&
+              measureResult->text().contains(QStringLiteral("直径：20.50000 mm")) &&
+              measureResult->text().contains(QStringLiteral("X 12.00000   Y -7.00000   Z 550.00000 mm")),
               "sphere fit reports geometric RMSE, diameter and center");
         measureCopy->click();
         check(QApplication::clipboard()->text() == measureResult->text(), "copy includes the full fit result");
@@ -811,18 +828,61 @@ int main(int argc, char *argv[]) {
               "CSV export cannot overwrite a PLY source");
         previewPathEdit->setText(sphereCsvSource);
 
+        recordsButton->click();
+        auto* recordsTable = measurement->findChild<QTableWidget*>("measurementRecordsTable");
+        auto* comparison = measurement->findChild<QLabel*>("measurementComparisonLabel");
+        check(recordsTable && recordsTable->rowCount() == 3 && comparison &&
+              recordsTable->item(0,1)->text() == QStringLiteral("平面") &&
+              recordsTable->item(2,4)->text() == QStringLiteral("20.50000"),
+              "successful fits append independent records across file changes");
+        const auto renamed = QStringLiteral("球, \"A\"\n复测");
+        recordsTable->item(2,0)->setText(renamed);
+        recordsTable->item(2,0)->setText(QStringLiteral("   "));
+        check(recordsTable->item(2,0)->text() == renamed, "empty record names retain the previous name");
+        recordsTable->selectRow(1);
+        recordsTable->selectionModel()->select(recordsTable->model()->index(2,0),QItemSelectionModel::Select|QItemSelectionModel::Rows);
+        check(comparison->text().contains(QStringLiteral("2 个球面")) && comparison->text().contains(QStringLiteral("差值 0.00000 mm")),
+              "multiple records compare stored diameters and RMSE");
+        const auto recordsCsv = taskInputs.filePath(QStringLiteral("measurement_records.csv"));
+        static_cast<MeasurementPage*>(measurement)->exportRecordsCsv(recordsCsv);
+        QFile recordsCsvFile(recordsCsv);
+        check(recordsCsvFile.open(QIODevice::ReadOnly), "open exported measurement records");
+        const auto recordContents = QString::fromUtf8(recordsCsvFile.readAll());
+        check(recordContents.contains(QStringLiteral("record_name,measured_at,source_file")) &&
+              recordContents.contains(QStringLiteral("\"球, \"\"A\"\"\n复测\"")) &&
+              recordContents.count(QStringLiteral("radial_outward_positive")) == 2 &&
+              recordContents.count(QStringLiteral("oriented_plane_normal")) == 1,
+              "batch CSV preserves all models and quotes record names containing commas, quotes and newlines");
+        const auto selectedCsv = taskInputs.filePath(QStringLiteral("selected_records.csv"));
+        static_cast<MeasurementPage*>(measurement)->exportRecordsCsv(selectedCsv,{2});
+        QFile selectedCsvFile(selectedCsv);
+        check(selectedCsvFile.open(QIODevice::ReadOnly) &&
+              QString::fromUtf8(selectedCsvFile.readAll()).count(QStringLiteral("radial_outward_positive")) == 1,
+              "selected-record CSV excludes unselected measurements");
+        bool refusedRecordPly = false;
+        try { static_cast<MeasurementPage*>(measurement)->exportRecordsCsv(sphereCsvSource); }
+        catch (const std::exception&) { refusedRecordPly = true; }
+        check(refusedRecordPly && loadPlyPointCloud(sphereCsvSource).points == sphere.points,
+              "record export protects the PLY source");
+        measurement->findChild<QDialog*>("measurementRecordsDialog")->hide();
+
         measureFit->click();
         PointCloudGroupData coplanar;
         coplanar.points = {{-10, -10, 500}, {-10, 10, 500}, {10, -10, 500}, {10, 10, 500}};
         measureViewer->setGroups({coplanar});
         check(waitFor([&] { return measureFit->isEnabled(); }) && !measureCopy->isEnabled() &&
-              !measureResult->text().contains(QStringLiteral("20.500 mm")) && !measureExport->isEnabled() &&
-              measureViewer->surfaceFit().count == 0,
+              !measureResult->text().contains(QStringLiteral("20.50000 mm")) && !measureExport->isEnabled() &&
+              measureViewer->surfaceFit().count == 0 && measureViewer->fitGeometryVertexCount() == 0,
               "a fit that finishes after a cloud change is discarded");
         measureFit->click();
         check(waitFor([&] { return measureFit->isEnabled(); }) && !measureCopy->isEnabled() &&
               measureResult->text().contains(QStringLiteral("无法稳定拟合球面")),
               "coplanar points cannot determine a sphere");
+        check(recordsTable->rowCount() == 3, "failed and stale fits do not create records");
+        recordsTable->selectRow(0);
+        measurement->findChild<QPushButton*>("measurementRemoveRecordsButton")->click();
+        check(recordsTable->rowCount() == 2 && measureViewer->pointCount() == coplanar.points.size(),
+              "removing a measurement record preserves point cloud data");
 
         measureMode->setCurrentIndex(measureMode->findText(QStringLiteral("删除点")));
         const auto editSource = taskInputs.filePath(QStringLiteral("edit_source.ply"));
@@ -895,7 +955,7 @@ int main(int argc, char *argv[]) {
         measureFit->click();
         check(waitFor([&] { return measureCopy->isEnabled(); }) &&
               measureResult->text().contains(QStringLiteral("框选区域")) &&
-              measureResult->text().contains(QStringLiteral("RMSE：0.125 mm")), "plane fit uses the selected surface");
+              measureResult->text().contains(QStringLiteral("RMSE：0.12500 mm")), "plane fit uses the selected surface");
         measureFit->click();
         clearRegion->click();
         fitScope->setCurrentIndex(0);
@@ -915,8 +975,8 @@ int main(int argc, char *argv[]) {
         check(measureViewer->selectedPointCount() == sphere.points.size(), "sphere region excludes background");
         measureFit->click();
         check(waitFor([&] { return measureCopy->isEnabled(); }) &&
-              measureResult->text().contains(QStringLiteral("直径：20.500 mm")) &&
-              measureResult->text().contains(QStringLiteral("RMSE：0.250 mm")), "sphere fit uses the selected surface");
+              measureResult->text().contains(QStringLiteral("直径：20.50000 mm")) &&
+              measureResult->text().contains(QStringLiteral("RMSE：0.25000 mm")), "sphere fit uses the selected surface");
 
         PointCloudGroupData layered;
         layered.points = {{-30, -30, 500}, {0, 0, 480}, {1, 1, 500}, {0, 0, 520}, {30, 30, 500}};
@@ -1009,6 +1069,11 @@ int main(int argc, char *argv[]) {
         previewTools->click();
         pages->setCurrentIndex(0);
         if (argc >= 4 && QString::fromLocal8Bit(argv[1]) == QStringLiteral("--point-cloud-screenshot")) {
+            recordsButton->click();
+            auto* oldRecords = measurement->findChild<QTableWidget*>("measurementRecordsTable");
+            oldRecords->selectAll();
+            measurement->findChild<QPushButton*>("measurementRemoveRecordsButton")->click();
+            measurement->findChild<QDialog*>("measurementRecordsDialog")->hide();
             emit backend->projectorState(false, false);
             window.resize(argc >= 5 ? QString::fromLocal8Bit(argv[4]).toInt() : 1360,
                           argc >= 6 ? QString::fromLocal8Bit(argv[5]).toInt() : 900);
@@ -1029,6 +1094,9 @@ int main(int argc, char *argv[]) {
                 measureMode->setCurrentIndex(modeIndex);
             }
             if (argc >= 8 && QString::fromLocal8Bit(argv[7]) == QStringLiteral("region")) {
+                fitScope->setCurrentIndex(0);
+                measureFit->click();
+                check(waitFor([&] { return measureCopy->isEnabled(); }), "real PLY full-cloud fit is retained before selecting a region");
                 selectRegion->setChecked(true);
                 const auto size = viewer->size();
                 dragRegion(viewer->rect().adjusted(size.width()*4/10, size.height()*3/10,
@@ -1052,15 +1120,45 @@ int main(int argc, char *argv[]) {
                 std::cout << measureResult->text().toUtf8().constData() << '\n';
                 check(viewer->findChild<QFrame*>("fitDeviationLegend") &&
                       viewer->findChild<QFrame*>("fitDeviationLegend")->isVisible() &&
-                      viewer->findChild<QLabel*>("deviationMaximum")->text().startsWith(QLatin1Char('+')),
+                      viewer->findChild<QLabel*>("deviationMaximum")->text() ==
+                          QLatin1Char('+')+QString::number(viewer->surfaceFit().colorLimit(),'f',5) &&
+                      viewer->findChild<QLabel*>("deviationZero")->text() == QStringLiteral("0.00000"),
                       "millimetre deviation legend is visible in the native view");
                 static_cast<MeasurementPage*>(measurement)->exportFitCsv(
                     QFileInfo(QString::fromLocal8Bit(argv[2])).absolutePath() + QStringLiteral("/fit_result.csv"));
+                const auto& fitted = viewer->surfaceFit();
+                check(viewer->fitGeometryVertexCount() > 0 && showGeometry->isChecked(), "real PLY has fitted geometry");
+                if (!fitted.sphere) {
+                    for (const auto& group : (fitScope->currentData().toBool() ? viewer->selectedPointGroups() : viewer->visiblePointGroups()))
+                        for (const auto& p : group) {
+                            double u=0,v=0;
+                            for (int axis=0;axis<3;++axis) { u+=(double(p[axis])-fitted.center[axis])*fitted.tangentU[axis];
+                                                          v+=(double(p[axis])-fitted.center[axis])*fitted.tangentV[axis]; }
+                            check(u>=fitted.planeBounds[0]-1e-6 && u<=fitted.planeBounds[1]+1e-6 &&
+                                  v>=fitted.planeBounds[2]-1e-6 && v<=fitted.planeBounds[3]+1e-6,
+                                  "plane patch bounds cover every full-resolution fitted point");
+                        }
+                }
             }
             check(viewer->isVisible() && !viewer->grabFramebuffer().isNull(),
                   "embedded preview produces an OpenGL framebuffer");
             app.processEvents();
             check(window.grab().save(QString::fromLocal8Bit(argv[2])), "point cloud page screenshot");
+            if (!tool.isEmpty()) {
+                check(viewer->findChild<QLabel*>("fitGeometryAnnotation") &&
+                      viewer->findChild<QLabel*>("fitGeometryAnnotation")->isVisible(), "native fit annotation is visible");
+                recordsButton->click();
+                app.processEvents();
+                auto* dialog = measurement->findChild<QDialog*>("measurementRecordsDialog");
+                auto* table = dialog->findChild<QTableWidget*>("measurementRecordsTable");
+                table->selectAll();
+                app.processEvents();
+                check(dialog->grab().save(QFileInfo(QString::fromLocal8Bit(argv[2])).absolutePath()+QStringLiteral("/records.png")),
+                      "measurement records screenshot");
+                static_cast<MeasurementPage*>(measurement)->exportRecordsCsv(
+                    QFileInfo(QString::fromLocal8Bit(argv[2])).absolutePath()+QStringLiteral("/measurement_records.csv"));
+                dialog->hide();
+            }
             std::cout << "Embedded preview points: " << viewer->pointCount() << '\n';
         }
         if (argc >= 3 && QString::fromLocal8Bit(argv[1]) == QStringLiteral("--reconstruction-screenshot")) {

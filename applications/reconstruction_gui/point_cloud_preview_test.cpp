@@ -165,6 +165,7 @@ int main(int argc, char* argv[]) {
             fit.normal = {0, 0, 1};
             fit.minimumResidual = -0.1;
             fit.maximumResidual = 0.1;
+            viewer->setFitGeometryVisible(false);
             viewer->setSurfaceFit(fit, false);
             const auto deviationFrame = viewer->grabFramebuffer();
             QVector<QColor> deviationPixels;
@@ -178,6 +179,26 @@ int main(int argc, char* argv[]) {
                   deviationPixels[2].red() > deviationPixels[2].blue()+100 &&
                   std::abs(deviationPixels[1].red()-deviationPixels[1].blue()) < 5,
                   "OpenGL deviation colors are blue, neutral, red for negative, zero, positive distances");
+            fit.sphere = true;
+            fit.radius = 3;
+            viewer->setSurfaceFit(fit, false);
+            const auto withoutGeometry = viewer->grabFramebuffer();
+            viewer->setFitGeometryVisible(true);
+            const auto withGeometry = viewer->grabFramebuffer();
+            int geometryPixels = 0;
+            int translucentTealPixels = 0;
+            for (int y = 0; y < withGeometry.height(); ++y) for (int x = 0; x < withGeometry.width(); ++x)
+                if (withGeometry.pixel(x,y) != withoutGeometry.pixel(x,y)) {
+                    ++geometryPixels;
+                    const auto color = withGeometry.pixelColor(x,y);
+                    if (color.red() > 100 && color.green() > color.red()+5 && color.blue() > color.red()+5 && color.alpha() == 255)
+                        ++translucentTealPixels;
+                }
+            check(geometryPixels > 1000 && translucentTealPixels > 1000 && viewer->fitGeometryVertexCount() > 6000,
+                  "sphere surface and construction lines render in the OpenGL framebuffer");
+            viewer->setFitGeometryVisible(false);
+            check(viewer->grabFramebuffer() == withoutGeometry && viewer->surfaceFit().radius == 3,
+                  "hiding geometry restores deviation colors without changing the model");
             reset->click();
             check(viewer->colorMode() == 0 && axes->isChecked() && size->value() == 2, "reset controls");
             dialog.openPointCloud(invalid);
