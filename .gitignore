@@ -61,6 +61,7 @@ compile_commands.json
 !/AGENTS.md
 !/CMakeLists.txt
 !/README.md
+!/MOBILE_APP_PROJECT_PROPOSAL.md
 !/交叉编译学习笔记.md
 !/Windows/README.md
 !/Windows/build.ps1
