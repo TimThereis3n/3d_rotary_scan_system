@@ -28,6 +28,27 @@ python applications/reconstruction_cpp/analyze_registration_quality.py `
 
 回归测试：`python -m unittest discover -s applications/reconstruction_cpp -p test_registration_quality.py -v`。本工具是独立 Python 诊断，不改变 C++ 引擎或其构建依赖。
 
+### 共同可见候选验证
+
+对全点热图中的可疑配对，可用 `validate_common_visibility.py` 结合已保存的 MATLAB v7.3 `continuous_mapping.mat`、直接测量标记及相机 YAML 进一步检查。额外依赖 h5py。源 PLY 与有限深度按 MATLAB 列优先顺序对应，工具会核对点数、深度和含畸变的像素回投，拒绝相机或数据顺序不匹配。
+
+```powershell
+python applications/reconstruction_cpp/validate_common_visibility.py `
+  --report applications/PST16_CyclicGC/matlab/results/multiview16_measured_20261105/registration/scan_run.json `
+  --cloud-dir applications/PST16_CyclicGC/matlab/results/multiview16_measured_20261105/local_clouds `
+  --maps-dir applications/PST16_CyclicGC/matlab/results/multiview16_measured_20261105/groups `
+  --camera applications/reconstruction_cpp/camera_calibration.yml `
+  --baseline applications/reconstruction_cpp/build/registration_quality_run/summary.json `
+  --output applications/reconstruction_cpp/build/common_visibility_run `
+  --pairs 7:6 24:3 20:19
+```
+
+候选范围只按视野、两边局部深度连续性、表面朝向和源点云自身遮挡筛选；不按两组残差是否足够小筛点。默认法向半径 4 像素、局部深度跨度上限 3 mm、最小视向余弦 0.2、自遮挡缓冲 4 像素及容差 1 mm，使用本项目 MATLAB 相机模型的 1 基畸变像素。`--minimum-cosine` 和 `--self-margin-mm` 可用于参数敏感性对照。仅凭两份有误差的深度无法保证得到真实共同可见区，因此保守地称为“候选”。投影点落在目标表面后方可能是遮挡，也可能是配准偏差，只标注不剔除，仍计入关键指标。
+
+输出 HTML、方向 CSV、完整 JSON 和逐点 NPZ（分类、近邻距离、投影深度差、目标法向残差、直接测量标记）。关键 RMSE/P95 不裁剪近邻距离；超过 5 mm 的候选也保留。近邻热图固定 0～1 mm，投影深度热图为 ±1 mm，直方图只显示 0～5 mm，饱和显示不改变统计。投影深度正值表示源点位于目标观测之后；法向残差沿朝向目标相机的局部法向。所有输入分析前后核对 SHA256，不改变点云或位姿，输出使用新目录。
+
+运行相关回归：`python -m unittest discover -s applications/reconstruction_cpp -p "test_*.py" -v`。合成验证包含故意的 2 mm、10 mm 错位，检查大残差和“遮挡疑似”确实保留。
+
 ## 一次启动采集、重建与拼接（Windows）
 
 在项目根目录运行：
