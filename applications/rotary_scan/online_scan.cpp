@@ -288,6 +288,10 @@ int wmain(int argc,wchar_t** argv) try {
         if (fs::is_regular_file(replay/"capture_schedule.csv"))
             fs::copy_file(replay/"capture_schedule.csv",images/"capture_schedule.csv");
         for (int id=1;id<=groups;++id) {
+            if (!cancelFile.empty() && fs::exists(cancelFile)) {
+                std::cout << "[Replay] cancelled; remaining groups skipped." << std::endl;
+                return 1;
+            }
             const auto folder=images/groupName(id);
             fs::create_directories(folder);
             // The replay writes complete files before publishing exactly the same
@@ -297,7 +301,13 @@ int wmain(int argc,wchar_t** argv) try {
             capture_completion::publish(folder,frames);
             std::cout << "[Replay] published " << groupName(id) << std::endl;
             if (failAfter==id) return 23;
-            if (id<groups) std::this_thread::sleep_for(std::chrono::milliseconds(delay));
+            if (id<groups) {
+                const auto next=std::chrono::steady_clock::now()+std::chrono::milliseconds(delay);
+                while (std::chrono::steady_clock::now()<next) {
+                    if (!cancelFile.empty() && fs::exists(cancelFile)) return 1;
+                    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                }
+            }
         }
         return 0;
     }
@@ -400,6 +410,8 @@ int wmain(int argc,wchar_t** argv) try {
     ConsumerGuard guard{consumer,output};
     const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(30);
     while (!fs::is_regular_file(output/"pipeline.ready")) {
+        if (!cancelFile.empty() && fs::exists(cancelFile))
+            throw std::runtime_error("Online run cancelled before capture startup; hardware was not opened.");
         if (consumer.finished()) {
             guard.joined=true; consumer.wait();
             throw std::runtime_error("Reconstruction failed before capture startup; hardware was not opened.");
@@ -408,6 +420,8 @@ int wmain(int argc,wchar_t** argv) try {
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
     }
     if (consumer.finished()) throw std::runtime_error("Consumer exited before capture startup.");
+    if (!cancelFile.empty() && fs::exists(cancelFile))
+        throw std::runtime_error("Online run cancelled before capture startup; hardware was not opened.");
     std::vector<std::wstring> args;
     fs::path producerExecutable;
     if (replay.empty()) {
@@ -426,6 +440,7 @@ int wmain(int argc,wchar_t** argv) try {
         producerExecutable=self;
         args={L"--replay-producer",L"--replay-input",replay.wstring(),L"--input",images.wstring(),
             L"--groups",std::to_wstring(groups),L"--replay-delay-ms",std::to_wstring(delay),L"--pattern-set",patternSet};
+        if (!cancelFile.empty()) { args.push_back(L"--cancel-file"); args.push_back(cancelFile.wstring()); }
         if (failAfter) { args.push_back(L"--replay-fail-after"); args.push_back(std::to_wstring(failAfter)); }
     }
     std::cout << "[Online] Calibration ready; starting " << (replay.empty()?"hardware capture":"offline replay") << '.' << std::endl;

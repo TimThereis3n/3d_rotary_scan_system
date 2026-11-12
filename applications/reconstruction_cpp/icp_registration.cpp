@@ -10,6 +10,9 @@
 #include <numeric>
 #include <stdexcept>
 #include <future>
+#include <atomic>
+#include <thread>
+#include <chrono>
 
 namespace recon {
 namespace {
@@ -40,27 +43,37 @@ struct Neighbors {
 // each query to pcl::PointXYZ (float32) can change ICP correspondences.
 class ExactSearch {
 public:
-    explicit ExactSearch(const Points& points) : points_(points),
+    explicit ExactSearch(const Points& points, CancellationCheck cancelled = {}) : points_(points),
+        cancelled_(std::move(cancelled)),
         matrix_(points_.data(), static_cast<std::size_t>(points_.rows()), 3) {
+        checkRegistrationCancellation(cancelled_);
         if (points_.rows() == 0 || !points_.allFinite()) {
             throw std::runtime_error("Exact search requires a non-empty finite cloud.");
         }
         index_ = std::make_unique<flann::Index<flann::L2<double>>>(
             matrix_, flann::KDTreeSingleIndexParams(10));
         index_->buildIndex();
+        checkRegistrationCancellation(cancelled_);
     }
 
     Neighbors query(const Points& points) const {
+        checkRegistrationCancellation(cancelled_);
         if (!points.allFinite()) throw std::runtime_error("Non-finite nearest-neighbor query.");
         Neighbors result;
         result.indices.resize(static_cast<std::size_t>(points.rows()));
         result.squaredDistances.resize(static_cast<std::size_t>(points.rows()));
-        flann::Matrix<double> queries(const_cast<double*>(points.data()),
-                                     static_cast<std::size_t>(points.rows()), 3);
-        flann::Matrix<int> indices(result.indices.data(), result.indices.size(), 1);
-        flann::Matrix<double> distances(result.squaredDistances.data(), result.squaredDistances.size(), 1);
-        index_->knnSearch(queries, indices, distances, 1, flann::SearchParams(-1, 0.0f, true));
+        const auto size=static_cast<std::size_t>(points.rows());
+        const auto block=cancelled_?std::size_t(2048):std::max<std::size_t>(1,size);
+        for(std::size_t first=0;first<size;first+=block) {
+            checkRegistrationCancellation(cancelled_);
+            const auto count=std::min(block,size-first);
+            flann::Matrix<double> queries(const_cast<double*>(points.data())+3*first,count,3);
+            flann::Matrix<int> indices(result.indices.data()+first,count,1);
+            flann::Matrix<double> distances(result.squaredDistances.data()+first,count,1);
+            index_->knnSearch(queries,indices,distances,1,flann::SearchParams(-1,0.0f,true));
+        }
         for (Eigen::Index i = 0; i < points.rows(); ++i) {
+            if(i%2048==0) checkRegistrationCancellation(cancelled_);
             const int match = result.indices[static_cast<std::size_t>(i)];
             if (match < 0 || match >= points_.rows()) throw std::runtime_error("Invalid exact nearest neighbor.");
             // Recompute in double using the same Euclidean definition as knnsearch.
@@ -70,16 +83,25 @@ public:
     }
 
     Points normals(int neighborCount) const {
+        checkRegistrationCancellation(cancelled_);
         const std::size_t k = std::min<std::size_t>(static_cast<std::size_t>(neighborCount),
                                                    static_cast<std::size_t>(points_.rows()));
         if (k < 6) throw std::runtime_error("At least six neighbors are needed for surface normals");
         std::vector<int> neighbors(static_cast<std::size_t>(points_.rows()) * k);
         std::vector<double> distances(neighbors.size());
-        flann::Matrix<int> indices(neighbors.data(), static_cast<std::size_t>(points_.rows()), k);
-        flann::Matrix<double> squared(distances.data(), static_cast<std::size_t>(points_.rows()), k);
-        index_->knnSearch(matrix_, indices, squared, static_cast<int>(k), flann::SearchParams(-1, 0.0f, true));
+        const auto size=static_cast<std::size_t>(points_.rows());
+        const auto block=cancelled_?std::size_t(2048):size;
+        for(std::size_t first=0;first<size;first+=block) {
+            checkRegistrationCancellation(cancelled_);
+            const auto count=std::min(block,size-first);
+            flann::Matrix<double> queries(const_cast<double*>(points_.data())+3*first,count,3);
+            flann::Matrix<int> indices(neighbors.data()+first*k,count,k);
+            flann::Matrix<double> squared(distances.data()+first*k,count,k);
+            index_->knnSearch(queries,indices,squared,static_cast<int>(k),flann::SearchParams(-1,0.0f,true));
+        }
         Points result(points_.rows(), 3);
         for (Eigen::Index i = 0; i < points_.rows(); ++i) {
+            if(i%256==0) checkRegistrationCancellation(cancelled_);
             Eigen::Vector3d center = Eigen::Vector3d::Zero();
             for (std::size_t j = 0; j < k; ++j) center += points_.row(neighbors[static_cast<std::size_t>(i)*k+j]).transpose();
             center /= static_cast<double>(k);
@@ -97,6 +119,7 @@ public:
     }
 private:
     Points points_;
+    CancellationCheck cancelled_;
     flann::Matrix<double> matrix_;
     std::unique_ptr<flann::Index<flann::L2<double>>> index_;
 };
@@ -118,6 +141,7 @@ Fit pointToPlaneIcp(const Points& source, const Points& target, const ExactSearc
     fit.transform.t = target.colwise().mean() - source.colwise().mean()*fit.transform.R;
     const int dimensions = freeRotation ? 6 : 4;
     for (int iteration = 0; iteration < options.maxIterations; ++iteration) {
+        checkRegistrationCancellation(options.cancellationRequested);
         const Points moved = transformPoints(source, fit.transform);
         const auto matches = search.query(moved);
         std::vector<std::size_t> selected;
@@ -217,12 +241,13 @@ Fit fitAxisConstrainedTransform(const Points& source, const Points& target,
 
 Fit axisConstrainedIcp(const Points& source, const Points& target, const ExactSearch& targetSearch,
                        const Eigen::Vector3d& axis, double initialAngle, double lowerBound,
-                       double upperBound, double inlierRatio, int maxIterations) {
+                       double upperBound, double inlierRatio, int maxIterations, const CancellationCheck& cancelled) {
     Fit fit;
     fit.angleDeg = std::clamp(initialAngle, lowerBound, upperBound);
     fit.transform.R = axisAngleMatrix(axis, fit.angleDeg);
     fit.transform.t = target.colwise().mean() - source.colwise().mean() * fit.transform.R;
     for (int iteration = 0; iteration < maxIterations; ++iteration) {
+        checkRegistrationCancellation(cancelled);
         const Points moved = transformPoints(source, fit.transform);
         const Neighbors matches = targetSearch.query(moved);
         std::vector<std::size_t> selected;
@@ -258,7 +283,9 @@ Fit axisConstrainedIcp(const Points& source, const Points& target, const ExactSe
 }
 
 Validation validateWithSearch(const Points& source, const Points& target, const ExactSearch* targetSearch,
-                              const RowTransform& transform, const QualityOptions& quality) {
+                              const RowTransform& transform, const QualityOptions& quality,
+                              const CancellationCheck& cancelled = {}) {
+    checkRegistrationCancellation(cancelled);
     Validation result;
     if (!transform.R.allFinite() || !transform.t.allFinite() ||
         (transform.R.transpose()*transform.R-Eigen::Matrix3d::Identity()).norm() > 1e-5 ||
@@ -276,9 +303,9 @@ Validation validateWithSearch(const Points& source, const Points& target, const 
         return result;
     }
     std::unique_ptr<ExactSearch> ownedSearch;
-    if (!targetSearch) { ownedSearch = std::make_unique<ExactSearch>(target); targetSearch = ownedSearch.get(); }
+    if (!targetSearch) { ownedSearch = std::make_unique<ExactSearch>(target,cancelled); targetSearch = ownedSearch.get(); }
     Neighbors forward = targetSearch->query(moved);
-    const ExactSearch movedSearch(moved);
+    const ExactSearch movedSearch(moved,cancelled);
     Neighbors backward = movedSearch.query(target);
     const double distanceSquared = quality.distanceMM * quality.distanceMM;
     const auto overlap = [&](const std::vector<double>& values) {
@@ -349,6 +376,7 @@ std::vector<double> nearestSquaredDistances(const Points& queries,const Points& 
 }
 
 RegistrationResult markerFreeIcp(const Points& source, const Points& target, const RegistrationOptions& options) {
+    checkRegistrationCancellation(options.cancellationRequested);
     const Eigen::Vector3d axis = normalizedAxis(options.axis);
     if (options.direction != 1 && options.direction != -1) throw std::runtime_error("rotationDirection must be +1 or -1.");
     if (!std::isfinite(options.nominalStepDeg) || !std::isfinite(options.halfRangeDeg) || options.halfRangeDeg < 0.0 ||
@@ -379,11 +407,12 @@ RegistrationResult markerFreeIcp(const Points& source, const Points& target, con
     const bool freeMode = options.mode == RegistrationMode::FreePointToPlane;
     const bool planeMode = options.mode != RegistrationMode::LegacyAxis;
     std::unique_ptr<ExactSearch> targetSearch;
-    if (target.rows() > 0 && target.allFinite()) targetSearch = std::make_unique<ExactSearch>(target);
+    if (target.rows() > 0 && target.allFinite()) targetSearch = std::make_unique<ExactSearch>(target,options.cancellationRequested);
     Points normals;
     std::string normalError;
     if (planeMode && targetSearch) {
         try { normals = targetSearch->normals(options.normalNeighbors); }
+        catch (const RegistrationCancelled&) { throw; }
         catch (const std::exception& error) { normalError = error.what(); }
     }
     const double nominalSigned = options.direction * options.nominalStepDeg;
@@ -392,6 +421,7 @@ RegistrationResult markerFreeIcp(const Points& source, const Points& target, con
     const int count = static_cast<int>(std::floor(2.0*options.halfRangeDeg/options.searchStepDeg + 1e-10)) + 1;
     result.candidates.resize(static_cast<std::size_t>(count));
     const auto evaluate = [&](int i) {
+        checkRegistrationCancellation(options.cancellationRequested);
         Candidate candidate;
         candidate.method = registrationModeName(options.mode);
         candidate.seedDeg = options.direction * (options.nominalStepDeg - options.halfRangeDeg + i*options.searchStepDeg);
@@ -402,13 +432,13 @@ RegistrationResult markerFreeIcp(const Points& source, const Points& target, con
                 pointToPlaneIcp(source, target, *targetSearch, normals, axis, candidate.seedDeg,
                     lowerBound, upperBound, options, freeMode) :
                 axisConstrainedIcp(source, target, *targetSearch, axis, candidate.seedDeg,
-                    lowerBound, upperBound, options.inlierRatio, options.maxIterations);
+                    lowerBound, upperBound, options.inlierRatio, options.maxIterations,options.cancellationRequested);
             candidate.transform = fit.transform;
             candidate.rmseMM = fit.rmse;
             candidate.iterations = fit.iterations;
             candidate.converged = fit.converged;
             candidate.translationMM = fit.transform.t.norm();
-            candidate.validation = validateWithSearch(source, target, targetSearch.get(), fit.transform, options.quality);
+            candidate.validation = validateWithSearch(source, target, targetSearch.get(), fit.transform, options.quality,options.cancellationRequested);
             if (!candidate.validation.rejection.empty()) {
                 candidate.errorMessage = candidate.validation.rejection;
             } else {
@@ -434,7 +464,8 @@ RegistrationResult markerFreeIcp(const Points& source, const Points& target, con
                     candidate.score = candidate.validation.rmse + options.priorWeight*candidate.angleErrorDeg;
                 }
             }
-        } catch (const std::exception& error) { candidate.errorMessage = error.what(); }
+        } catch (const RegistrationCancelled&) { throw; }
+        catch (const std::exception& error) { candidate.errorMessage = error.what(); }
         result.candidates[static_cast<std::size_t>(i)] = std::move(candidate);
     };
     // Each worker owns its matches, moved cloud and validation tree. The target
@@ -447,6 +478,7 @@ RegistrationResult markerFreeIcp(const Points& source, const Points& target, con
         }));
     for (int i=0;i<count;i+=workers) evaluate(i);
     for (auto& task:tasks) task.get();
+    checkRegistrationCancellation(options.cancellationRequested);
     double bestScore = std::numeric_limits<double>::infinity();
     for (const auto& candidate:result.candidates) {
         if (std::isfinite(candidate.score) && candidate.score < bestScore) {
@@ -554,6 +586,22 @@ void runRegistrationSelfTests() {
     require(searched.accepted && searched.candidates.size()==11 &&
         (searched.transform.R-betweenSeeds.R).norm()<1e-10 &&
         (searched.transform.t-betweenSeeds.t).norm()<1e-9,"Candidate angle search and iterative fit failed");
+    Points batchedSource(4099,3);
+    for(Eigen::Index i=0;i<batchedSource.rows();++i) {
+        batchedSource.row(i)=scattered.row(i%scattered.rows());
+        batchedSource(i,0)+=.007*(i/scattered.rows());
+    }
+    RegistrationOptions batchedOptions;batchedOptions.halfRangeDeg=0;
+    const Points batchedTarget=transformPoints(batchedSource,truth);
+    const auto originalBatch=markerFreeIcp(batchedSource,batchedTarget,batchedOptions);
+    batchedOptions.cancellationRequested=[]{return false;};
+    const auto cancellableBatch=markerFreeIcp(batchedSource,batchedTarget,batchedOptions);
+    require(originalBatch.accepted && cancellableBatch.accepted &&
+        (originalBatch.transform.R-cancellableBatch.transform.R).norm()==0 &&
+        (originalBatch.transform.t-cancellableBatch.transform.t).norm()==0 &&
+        originalBatch.verifiedRMSE==cancellableBatch.verifiedRMSE &&
+        originalBatch.candidates[0].iterations==cancellableBatch.candidates[0].iterations,
+        "Cancellation polling changed exact nearest-neighbor registration results");
     searchOptions.nominalStepDeg=36.0;
     RowTransform twoSteps=truth; twoSteps.R=axisAngleMatrix(Eigen::Vector3d::UnitY(),-36.0);
     const auto skipped=markerFreeIcp(scattered,transformPoints(scattered,twoSteps),searchOptions);
@@ -604,6 +652,18 @@ void runRegistrationSelfTests() {
     tiltedTruth.R=axisAngleMatrix(tilted,-18.0);
     tiltedTruth.t=Eigen::RowVector3d(0,0,400)-Eigen::RowVector3d(0,0,400)*tiltedTruth.R;
     const Points tiltedTarget=transformPoints(surface,tiltedTruth);
+    for(const auto mode:{RegistrationMode::LegacyAxis,RegistrationMode::AxisPointToPlane,
+                         RegistrationMode::FreePointToPlane,RegistrationMode::Hybrid}) {
+        RegistrationOptions stoppedOptions;stoppedOptions.mode=mode;
+        std::atomic<int> polls{0};
+        stoppedOptions.cancellationRequested=[&]{return ++polls>32;};
+        bool cancelled=false;
+        try { (void)markerFreeIcp(surface,tiltedTarget,stoppedOptions); }
+        catch(const RegistrationCancelled&) {cancelled=true;}
+        require(cancelled,"ICP swallowed cancellation as a rejected candidate or fallback");
+        const int joined=polls.load();std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        require(polls.load()==joined,"Candidate worker survived cancelled registration");
+    }
     RegistrationOptions plane;
     plane.mode=RegistrationMode::FreePointToPlane;
     plane.halfRangeDeg=0.0;

@@ -3,6 +3,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <deque>
+#include <functional>
 #include <mutex>
 #include <stdexcept>
 #include <utility>
@@ -13,10 +14,13 @@ public:
     explicit PipelineQueue(std::size_t capacity) : capacity_(capacity) {
         if (capacity == 0) throw std::invalid_argument("Queue capacity must be positive.");
     }
-    bool push(T item) {
+    bool push(T item, const std::function<bool()>& cancelled = {}) {
         std::unique_lock<std::mutex> lock(mutex_);
-        changed_.wait(lock, [&] { return closed_ || items_.size() < capacity_; });
-        if (closed_) return false;
+        if (cancelled) {
+            while (!closed_ && items_.size() >= capacity_ && !cancelled())
+                changed_.wait_for(lock,std::chrono::milliseconds(50));
+        } else changed_.wait(lock, [&] { return closed_ || items_.size() < capacity_; });
+        if (closed_ || (cancelled && cancelled())) return false;
         items_.push_back(std::move(item));
         changed_.notify_all();
         return true;

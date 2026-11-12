@@ -3,6 +3,7 @@
 #include "pipeline_queue.h"
 #include "../capture_completion.h"
 #include <future>
+#include <atomic>
 #include <iostream>
 #include <thread>
 
@@ -32,6 +33,19 @@ inline int runPipelineSelfTests(const std::filesystem::path& outputRoot) {
     require(!blockedProducer.get() && producerBlocked, "Abort failed to wake a blocked producer.");
     int value = 0;
     require(!full.pop(value), "Abort did not discard pending jobs.");
+
+    PipelineQueue<int> stoppedQueue(1);
+    stoppedQueue.push(1);
+    std::atomic<bool> stop{false};
+    auto stoppedProducer=std::async(std::launch::async,[&] {
+        return stoppedQueue.push(2,[&]{return stop.load();});
+    });
+    const bool waiting=stoppedProducer.wait_for(std::chrono::milliseconds(50))==std::future_status::timeout;
+    stop=true;
+    const bool stopped=stoppedProducer.wait_for(std::chrono::seconds(1))==std::future_status::ready;
+    stoppedQueue.close(true);
+    require(waiting && stopped && !stoppedProducer.get(),"Stop marker did not interrupt bounded-queue backpressure.");
+    require(!stoppedQueue.pop(value),"Stopped queue drained a pending job.");
 
     PipelineQueue<int> empty(1);
     auto blockedConsumer = std::async(std::launch::async, [&] { int item = 0; return empty.pop(item); });

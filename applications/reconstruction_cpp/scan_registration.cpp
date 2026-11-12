@@ -120,6 +120,7 @@ void event(ScanResult& scan, ScanGroup& group, GroupStatus status, const std::st
 bool tryReferences(ScanResult& scan, std::size_t index, bool backtracking,
                    const std::string& trigger, const ScanOptions& options,
                    const ScanSolver& solver, const ScanObserver& observer) {
+    checkRegistrationCancellation(options.registration.cancellationRequested);
     auto& group=scan.groups[index];
     if (group.status!=GroupStatus::Pending) return false;
     std::vector<std::size_t> references;
@@ -152,6 +153,7 @@ bool tryReferences(ScanResult& scan, std::size_t index, bool backtracking,
     std::optional<std::size_t> best;
     double bestRMSE=std::numeric_limits<double>::infinity();
     const auto attemptReference=[&](std::size_t referenceIndex) {
+        checkRegistrationCancellation(options.registration.cancellationRequested);
         const auto& reference=scan.groups[referenceIndex];
         ScanAttempt attempt;
         attempt.sourceId=group.id; attempt.referenceId=reference.id;
@@ -179,6 +181,7 @@ bool tryReferences(ScanResult& scan, std::size_t index, bool backtracking,
         const auto started=std::chrono::steady_clock::now();
         try {
             attempt.result=solver(group,reference,attempt.options);
+            checkRegistrationCancellation(options.registration.cancellationRequested);
             if (attempt.result.accepted) {
                 attempt.global=composeRowTransforms(attempt.result.transform,reference.global);
                 if (!rigid(attempt.result.transform) || !rigid(attempt.global) ||
@@ -192,7 +195,8 @@ bool tryReferences(ScanResult& scan, std::size_t index, bool backtracking,
                     attempt.result.failureReason="Relative/global pose or full-resolution global geometry failed numerical checks";
                 }
             }
-        } catch (const std::exception& error) {
+        } catch (const RegistrationCancelled&) { throw; }
+        catch (const std::exception& error) {
             attempt.result.accepted=false; attempt.result.failureReason=error.what();
         }
         attempt.elapsedSeconds=std::chrono::duration<double>(std::chrono::steady_clock::now()-started).count();
@@ -226,6 +230,7 @@ bool tryReferences(ScanResult& scan, std::size_t index, bool backtracking,
         if (observer) observer(scan);
         return false;
     }
+    checkRegistrationCancellation(options.registration.cancellationRequested);
     auto& selected=scan.attempts[*best]; selected.selected=true;
     group.global=selected.global; group.relative=selected.result.transform;
     group.referenceId=selected.referenceId; group.registration=selected.result;
@@ -291,6 +296,7 @@ std::vector<int> fusionGroupIds(const ScanResult& scan) {
 }
 
 ScanResult registerScan(std::vector<ScanGroup> groups,const ScanOptions& options,ScanSolver solver,ScanObserver observer) {
+    checkRegistrationCancellation(options.registration.cancellationRequested);
     if (groups.empty()) throw std::runtime_error("No scan groups supplied");
     if (!std::isfinite(options.nominalStepDeg) || options.nominalStepDeg<=0.0 || options.preferredReferenceGap<1)
         throw std::runtime_error("Invalid scan spacing/reference options");
@@ -375,6 +381,7 @@ ScanResult registerScan(std::vector<ScanGroup> groups,const ScanOptions& options
 
 void registerScanGroup(ScanResult& scan, ScanGroup group, const ScanOptions& options,
                        ScanSolver solver, ScanObserver observer) {
+    checkRegistrationCancellation(options.registration.cancellationRequested);
     if (scan.finalized) throw std::runtime_error("Cannot append a group to a finalized scan");
     if (!std::isfinite(options.nominalStepDeg) || options.nominalStepDeg <= 0.0 ||
         options.preferredReferenceGap < 1 || group.id <= 0)
@@ -443,6 +450,7 @@ void registerScanGroup(ScanResult& scan, ScanGroup group, const ScanOptions& opt
 }
 
 void finalizeIncrementalScan(ScanResult& scan, const ScanOptions& options, ScanObserver observer) {
+    checkRegistrationCancellation(options.registration.cancellationRequested);
     if (scan.finalized || scan.groups.empty())
         throw std::runtime_error("Incremental scan has already finished or contains no groups");
     for (auto& group : scan.groups) {
@@ -529,6 +537,30 @@ std::vector<ScanResult> runScanSelfTests() {
     finalizeIncrementalScan(incremental, options);
     require(incremental.finalized && incremental.complete,
         "Incremental scan did not finalize after all valid groups were registered");
+    ScanResult stoppedScan;
+    ScanOptions stoppedOptions=options;
+    bool stop=false;int attempted=0;
+    stoppedOptions.registration.cancellationRequested=[&]{return stop;};
+    registerScanGroup(stoppedScan,groups[0],stoppedOptions);
+    registerScanGroup(stoppedScan,groups[1],stoppedOptions);
+    const auto firstPose=stoppedScan.groups[1].global;
+    const auto beforeAttempts=stoppedScan.attempts.size();
+    bool cancelled=false;
+    try {
+        registerScanGroup(stoppedScan,groups[2],stoppedOptions,
+            [&](const ScanGroup&,const ScanGroup&,const RegistrationOptions&) {
+                ++attempted;stop=true;return RegistrationResult{};
+            });
+    } catch(const RegistrationCancelled&) {cancelled=true;}
+    require(cancelled && attempted==1 && stoppedScan.attempts.size()==beforeAttempts &&
+        stoppedScan.registeredCount==2 && !stoppedScan.finalized &&
+        (stoppedScan.groups[1].global.R-firstPose.R).norm()==0 &&
+        (stoppedScan.groups[1].global.t-firstPose.t).norm()==0,
+        "Stop continued to another reference/backtrack or changed an accepted pose");
+    cancelled=false;
+    try {finalizeIncrementalScan(stoppedScan,stoppedOptions);}
+    catch(const RegistrationCancelled&) {cancelled=true;}
+    require(cancelled && !stoppedScan.finalized,"Stopped incremental scan finalized or enabled fusion");
     auto unresolvedIncremental = ScanResult{};
     registerScanGroup(unresolvedIncremental, groups[0], options, scenarioSolver(true));
     registerScanGroup(unresolvedIncremental, groups[1], options, scenarioSolver(true));

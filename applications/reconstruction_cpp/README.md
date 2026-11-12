@@ -1,5 +1,11 @@
 # C++ reconstruction and rotary scan fusion
 
+## 在线任务协作停止（2026-11-12）
+
+`--cancel-file` 与在线任务的 `pipeline.cancel` 会取消排队任务，并由正在运行的增量 ICP 轮询：覆盖候选线程、迭代、分块近邻查询、法线和参考组重试。取消使用独立异常向上传递，不作为普通候选失败继续重试；候选线程全部退出后才结束配准。重建队列已结束而 ICP 尚未结束时仍响应停止，取消后不启动后续组配准或最终融合，报告 `complete=false`。采集超时仍保留原有完整任务排空行为；显式停止才丢弃排队任务。
+
+旧 David16 图像离线验证：活动 ICP 停止到退出 0.765 秒，重建队列已结束时停止 0.031 秒，等待新组时停止 0.173 秒；Windows `online_scan` 父子进程链停止 0.078 秒。以上为本机观测，不代表硬件释放或所有数据规模的延迟保证。正常三组回放修改前后 5 份 PLY 的 SHA256、全局/相对位姿、参考组、点数和边界一致，最终 95,984 点。后端 CTest 3/3、GUI CTest 11/11、Windows Release 和本地 ARM64 交叉编译通过；证据留在本地 `build/stop_checks_20261112/`，没有恢复用户已删除的运行结果、硬件采集或 Jetson 部署。
+
 ## Windows/Jetson GUI默认T16（2026-11-06）
 
 Windows与Jetson GUI均已接入16像素周期、16帧版本，使用新实测棋盘标定及配套`native_runtime.yml`，重建运行时不调用MATLAB。新模式显式使用`--pattern-set t16-gc5`，不能与旧T40图像、标定或质量筛选开关混用。默认普通merged，`--t16-visibility`可额外导出无颜色三类融合结果。新模块共享Windows/Linux实现；T16当前使用CPU，Jetson原T40 CUDA实现仍保留。

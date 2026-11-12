@@ -1542,8 +1542,8 @@ void MainWindow::requestStopTask() {
         marker.close();
         stopRequested_ = true;
         appendLog(taskUsesHardware_
-            ? QStringLiteral("已请求停止；采集程序会完成当前组并安全释放设备，不执行扫描回程。")
-            : QStringLiteral("已请求协作停止；重建会在当前组或注册步骤后停止，不继续生成最终结果。"));
+            ? QStringLiteral("已请求停止；采集完成当前组后安全释放设备，不执行扫描回程；后台重建/ICP中断并取消排队任务。")
+            : QStringLiteral("已请求停止；正在中断重建/ICP并取消排队任务，不继续最终融合。"));
         ui_->stopTaskButton->setEnabled(false);
         ui_->stopCaptureButton->setEnabled(false);
         return;

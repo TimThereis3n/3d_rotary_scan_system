@@ -1,11 +1,22 @@
 #pragma once
 
 #include <Eigen/Core>
+#include <functional>
 #include <limits>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
 namespace recon {
+
+using CancellationCheck = std::function<bool()>;
+class RegistrationCancelled : public std::runtime_error {
+public:
+    RegistrationCancelled() : std::runtime_error("Registration cancelled by stop request") {}
+};
+inline void checkRegistrationCancellation(const CancellationCheck& requested) {
+    if (requested && requested()) throw RegistrationCancelled();
+}
 
 using Points = Eigen::Matrix<double, Eigen::Dynamic, 3, Eigen::RowMajor>;
 
@@ -42,6 +53,7 @@ struct RegistrationOptions {
     double maxAxisDeviationDeg = 3.0;
     bool enforceAxisConsistency = true;
     int candidateThreads = 2; // Bounded parallelism; deterministic serial candidate ranking.
+    CancellationCheck cancellationRequested; // Also called by candidate workers; must be thread-safe.
     QualityOptions quality;
 };
 

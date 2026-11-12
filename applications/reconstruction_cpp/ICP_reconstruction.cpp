@@ -3065,6 +3065,7 @@ int runFullScan(const ProgramOptions& options) {
         scanOptions.registration.enforceAxisConsistency = false;
     }
     scanOptions.registration.candidateThreads = options.candidateThreads;
+    if (!options.cancellationFile.empty()) scanOptions.registration.cancellationRequested = cancellationRequested;
     scanOptions.registration.quality.minimumAcceptanceOverlap = options.minRegistrationOverlap;
     scanOptions.registration.quality.maxRMSE = options.maxRegistrationRMSE;
     if (options.rotationAxis) {
@@ -3176,6 +3177,9 @@ int runPairRegistration(const ProgramOptions& options) {
     recon::RegistrationOptions registration;
     registration.mode = selectedMode(options, false);
     registration.candidateThreads = options.candidateThreads;
+    if (!options.cancellationFile.empty()) registration.cancellationRequested = [&] {
+        return fs::exists(options.cancellationFile);
+    };
     registration.quality.minimumAcceptanceOverlap = options.minRegistrationOverlap;
     registration.quality.maxRMSE = options.maxRegistrationRMSE;
     if (options.rotationAxis) registration.axis = *options.rotationAxis;
@@ -3537,6 +3541,16 @@ int runPipeline(const ProgramOptions& options) {
     report(false, -1, -1);
     PipelineQueue<std::size_t> queue(2);
     std::atomic<bool> workerFailed{false};
+    std::atomic<bool> stopRequested{false};
+    const auto cancellationRequested = [&] {
+        if (stopRequested.load(std::memory_order_relaxed)) return true;
+        if (fs::exists(options.outputDirectory/"pipeline.cancel") ||
+            (!options.cancellationFile.empty() && fs::exists(options.cancellationFile))) {
+            stopRequested.store(true,std::memory_order_relaxed);
+            return true;
+        }
+        return false;
+    };
     std::thread worker([&] {
         try {
             // Only this worker accesses HDF5: no thread-safe HDF5 build required.
@@ -3550,6 +3564,7 @@ int runPipeline(const ProgramOptions& options) {
             }
             std::size_t index = 0;
             while (queue.pop(index)) {
+                if (cancellationRequested()) { queue.close(true); break; }
                 auto& record = records[index];
                 try {
                     {
@@ -3570,6 +3585,7 @@ int runPipeline(const ProgramOptions& options) {
                     auto group=reconstructGroup(record.folder,calibration,camera,static_cast<float>(minDepthMM),
                         static_cast<float>(maxDepthMM),validation,!options.singleFrame && options.opticalQuality,
                         quality,depthOptions,configuredPointCloudOptions(options));
+                    if (cancellationRequested()) throw std::runtime_error("Reconstruction cancelled by stop request");
                     if (capture_completion::snapshot(record.folder, reconstructionFrames)!=before)
                         throw std::runtime_error("Input images changed during reconstruction; published groups must be immutable.");
                     if (group.points.empty()) throw std::runtime_error("Reconstruction produced no valid points.");
@@ -3589,7 +3605,9 @@ int runPipeline(const ProgramOptions& options) {
                     registrationReady.notify_all();
                 } catch (const std::exception& error) {
                     std::lock_guard<std::mutex> lock(recordsMutex);
-                    record.endSeconds=seconds(); transition(record,"Failed",error.what());
+                    const bool stopped=cancellationRequested();
+                    record.endSeconds=seconds(); transition(record,stopped?"Cancelled":"Failed",error.what());
+                    if (stopped) queue.close(true);
                     registrationReady.notify_all();
                 }
             }
@@ -3604,10 +3622,12 @@ int runPipeline(const ProgramOptions& options) {
     std::thread incrementalRegistrationWorker;
     if (options.pipelineFullScan) {
         incrementalRegistrationWorker = std::thread([&] {
+            int activeRegistrationId = 0;
             try {
                 std::size_t nextGroup = 0;
                 std::map<int, CapturePoseMetadata> schedule;
                 recon::ScanOptions registrationOptions;
+                registrationOptions.registration.cancellationRequested = cancellationRequested;
                 recon::ScanResult scan;
                 const fs::path liveDirectory = options.outputDirectory / "incremental_registration";
                 bool initialized = false;
@@ -3640,6 +3660,7 @@ int runPipeline(const ProgramOptions& options) {
                     }
                 };
                 const auto saveIncrementalSnapshot = [&](const recon::ScanResult& current) {
+                    recon::checkRegistrationCancellation(cancellationRequested);
                     ScanOutput snapshot;
                     snapshot.elapsedSeconds = seconds();
                     auto merged = mergeRegisteredGroups(current);
@@ -3684,7 +3705,8 @@ int runPipeline(const ProgramOptions& options) {
                     std::size_t reconstructedReady = 0;
                     {
                         std::unique_lock<std::mutex> lock(recordsMutex);
-                        registrationReady.wait(lock, [&] {
+                        if (!registrationReady.wait_for(lock,std::chrono::milliseconds(100), [&] {
+                            if (cancellationRequested()) return true;
                             if (!initialized) {
                                 const auto readyCount = std::count_if(records.begin(), records.end(),
                                     [](const PipelineRecord& record) { return record.state == "Reconstructed"; });
@@ -3694,7 +3716,8 @@ int runPipeline(const ProgramOptions& options) {
                             const auto& candidate = records[nextGroup].state;
                             return candidate == "Reconstructed" || candidate == "Failed" ||
                                 candidate == "Cancelled" || candidate == "TimedOut" || registrationInputClosed;
-                        });
+                        })) continue;
+                        recon::checkRegistrationCancellation(cancellationRequested);
                         closed = registrationInputClosed;
                         reconstructedReady = static_cast<std::size_t>(std::count_if(records.begin(), records.end(),
                             [](const PipelineRecord& record) { return record.state == "Reconstructed"; }));
@@ -3783,20 +3806,26 @@ int runPipeline(const ProgramOptions& options) {
                     const std::size_t firstAttempt = scan.attempts.size();
                     {
                         std::lock_guard<std::mutex> lock(recordsMutex);
+                        recon::checkRegistrationCancellation(cancellationRequested);
+                        activeRegistrationId = id;
                         records[id - 1].registrationStartSeconds = seconds();
                         logEvent(records[id - 1], "ICPStarted");
                     }
                     recon::registerScanGroup(scan, std::move(group), registrationOptions);
+                    recon::checkRegistrationCancellation(cancellationRequested);
                     {
                         std::lock_guard<std::mutex> lock(recordsMutex);
                         records[id - 1].registrationEndSeconds = seconds();
                         logEvent(records[id - 1], "ICPFinished");
+                        activeRegistrationId = 0;
                     }
                     reportIncrementalState(scan, firstEvent, firstAttempt);
+                    recon::checkRegistrationCancellation(cancellationRequested);
                     saveIncrementalSnapshot(scan);
                 }
 
                 if (initialized && !scan.groups.empty()) {
+                    recon::checkRegistrationCancellation(cancellationRequested);
                     const std::size_t firstEvent = scan.events.size();
                     recon::finalizeIncrementalScan(scan, registrationOptions);
                     reportIncrementalState(scan, firstEvent, scan.attempts.size());
@@ -3810,6 +3839,15 @@ int runPipeline(const ProgramOptions& options) {
                     incrementalScanResult = std::make_unique<recon::ScanResult>(std::move(scan));
                     incrementalEndSeconds = seconds();
                 }
+            } catch (const recon::RegistrationCancelled& error) {
+                incrementalFailure = error.what();
+                std::lock_guard<std::mutex> lock(recordsMutex);
+                incrementalEndSeconds = seconds();
+                if (activeRegistrationId > 0) {
+                    records[activeRegistrationId-1].registrationEndSeconds = incrementalEndSeconds;
+                    logEvent(records[activeRegistrationId-1],"ICPCancelled",incrementalFailure);
+                }
+                std::cout << "[Incremental ICP] cancelled; remaining groups and final fusion skipped." << std::endl;
             } catch (const std::exception& error) {
                 incrementalFailure = error.what();
                 std::cerr << "[Incremental ICP] failed: " << incrementalFailure
@@ -3828,7 +3866,9 @@ int runPipeline(const ProgramOptions& options) {
     bool producerExitObserved=false;
     try {
         while (!workerFailed) {
+            if (cancellationRequested()) { producerFailure="Online run cancelled by cooperative stop request"; break; }
             for (std::size_t i=0;i<records.size() && !workerFailed;++i) {
+                if (cancellationRequested()) break;
                 if (enqueued[i]) continue;
                 const auto current=capture_completion::snapshot(records[i].folder, reconstructionFrames);
                 const bool ready=!current.empty() && (options.pipelineExisting ? current==previous[i] :
@@ -3839,12 +3879,10 @@ int runPipeline(const ProgramOptions& options) {
                     std::lock_guard<std::mutex> lock(recordsMutex);
                     records[i].queuedSeconds=seconds(); transition(records[i],"Queued");
                 }
-                if (!queue.push(i)) break;
+                if (!queue.push(i,cancellationRequested)) break;
                 enqueued[i]=true; ++published;
             }
-            const bool cancelled=fs::exists(options.outputDirectory/"pipeline.cancel");
-            if (cancelled) { producerFailure="Online run cancelled"; break; }
-            if (!options.cancellationFile.empty() && fs::exists(options.cancellationFile)) {
+            if (cancellationRequested()) {
                 producerFailure="Online run cancelled by cooperative stop request";
                 break;
             }
@@ -3871,14 +3909,15 @@ int runPipeline(const ProgramOptions& options) {
             }
             queue.waitClosed(std::chrono::milliseconds(options.pipelinePollMs));
         }
-        queue.close(); // Drain all complete jobs even if acquisition timed out.
+        // A timeout still drains completed work; an explicit stop discards it.
+        queue.close(cancellationRequested());
     } catch (const std::exception& error) {
         producerFailure=error.what(); queue.close(true);
     } catch (...) {
         producerFailure="Unknown producer exception"; queue.close(true);
     }
     worker.join(); // Every path joins before touching final reports or starting ICP.
-    if (fs::exists(options.outputDirectory/"pipeline.cancel") && producerFailure.empty())
+    if (cancellationRequested() && producerFailure.empty())
         producerFailure="Online run cancelled";
     std::size_t succeeded=0;
     {
@@ -3905,6 +3944,7 @@ int runPipeline(const ProgramOptions& options) {
     int result=workerFailed || !producerFailure.empty()?1:succeeded==records.size()?0:2;
     int fusionExit=-1;
     report(false,result,fusionExit);
+    if (cancellationRequested()) { producerFailure="Online run cancelled"; result=1; }
     if (result==0 && options.pipelineFullScan) {
 #if RECONSTRUCTION_HAS_PCL
         if (incrementalScanResult) {
