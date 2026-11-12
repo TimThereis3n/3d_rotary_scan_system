@@ -98,7 +98,7 @@ option(RECONSTRUCTION_CUDA_TESTS "Run differential phase tests on a CUDA device"
 if(RECONSTRUCTION_ENABLE_CUDA)
     enable_language(CUDA)
     find_package(CUDAToolkit REQUIRED)
-    target_sources(ICP_reconstruction PRIVATE cuda_phase.cu)
+    target_sources(ICP_reconstruction PRIVATE cuda_phase.cu t16_cuda.cu)
     target_link_libraries(ICP_reconstruction PRIVATE CUDA::cudart)
     target_compile_definitions(ICP_reconstruction PRIVATE RECONSTRUCTION_HAS_CUDA=1)
     set_target_properties(ICP_reconstruction PROPERTIES CUDA_STANDARD 17 CUDA_STANDARD_REQUIRED ON)

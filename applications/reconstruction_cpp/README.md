@@ -1,5 +1,9 @@
 # C++ reconstruction and rotary scan fusion
 
+## Jetson T16 CUDA（2026-11-12）
+
+Jetson 已部署 T16 相移/Gray 解码与连续深度映射的 CUDA 路径，GUI 默认 `auto` 有设备时使用 GPU；可用 `--reconstruction-backend cpu` 对照，无设备时 `auto` 回 CPU，显式 `cuda` 则报错。CPU 继续执行恢复、点序、滤波和 ICP，Windows 默认 CPU 构建保持可用。五组旧图 2,861,735 个原始点的相位/深度/证据/点云及位姿与 CPU 一致；GUI 参数三组完整回放中位 16.27734→12.91176 秒（各三次，缩短20.67651%）。详见 [T16 CUDA 验收](reports/T16_CUDA_20261112.md)。下方11月6日集成和CPU并行计时保留为历史基线。
+
 ## 在线任务协作停止（2026-11-12）
 
 `--cancel-file` 与在线任务的 `pipeline.cancel` 会取消排队任务，并由正在运行的增量 ICP 轮询：覆盖候选线程、迭代、分块近邻查询、法线和参考组重试。取消使用独立异常向上传递，不作为普通候选失败继续重试；候选线程全部退出后才结束配准。重建队列已结束而 ICP 尚未结束时仍响应停止，取消后不启动后续组配准或最终融合，报告 `complete=false`。采集超时仍保留原有完整任务排空行为；显式停止才丢弃排队任务。

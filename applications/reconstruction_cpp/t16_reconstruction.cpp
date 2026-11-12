@@ -1,4 +1,8 @@
 #include "t16_reconstruction.h"
+#include "t16_cuda.h"
+#if RECONSTRUCTION_HAS_CUDA
+#include "cuda_phase.h"
+#endif
 #include <Eigen/Dense>
 #include <hdf5.h>
 #include <opencv2/imgcodecs.hpp>
@@ -16,6 +20,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <vector>
+#include <utility>
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -81,6 +86,37 @@ struct Frames {
     std::array<cv::Mat,5> a,b;
     cv::Mat white,black,wrapped,phase,candidate,optical;
 };
+void decodePixels(Frames& f,int h,int w,const PhaseParameters& options) {
+    const double minModulation=options.minModulation,minContrast=options.minContrast,
+        grayConfidence=options.grayConfidence,saturation=options.saturation,
+        minNormalized=options.minNormalized,maxClosure=options.maxClosure;
+    const bool opticalQuality=options.opticalQuality;
+    for(int r=0;r<h;++r)for(int c=0;c<w;++c){
+        const double i1=f.ps[0].at<std::uint8_t>(r,c),i2=f.ps[1].at<std::uint8_t>(r,c),
+            i3=f.ps[2].at<std::uint8_t>(r,c),i4=f.ps[3].at<std::uint8_t>(r,c);
+        const double wrapped=modulo(std::atan2(i4-i2,i1-i3),2*pi),amplitude=.5*std::hypot(i4-i2,i1-i3);
+        const double black=f.black.at<std::uint8_t>(r,c),white=f.white.at<std::uint8_t>(r,c),contrast=white-black;
+        const double closure=std::abs(i1+i3-i2-i4)/std::max(4*amplitude,1.);
+        const bool quality=i1<saturation && i2<saturation && i3<saturation && i4<saturation &&
+            contrast>=minContrast && black<saturation && white<saturation &&
+            (!opticalQuality || (2*amplitude/std::max(contrast,1.)>=minNormalized && closure<=maxClosure));
+        int word=0,weakMask=0,weakCount=0,prefix=0,idx=0;bool unsaturated=true;
+        for(int bit=0;bit<5;++bit){const int a=f.a[bit].at<std::uint8_t>(r,c),b=f.b[bit].at<std::uint8_t>(r,c);
+            const bool weak=.5*std::abs(a-b)<=grayConfidence*std::max(contrast,0.);
+            word=2*word+(a>b);weakMask|=int(weak)<<(4-bit);weakCount+=weak;unsaturated=unsaturated && a<saturation && b<saturation;
+            prefix^=a>b;idx=2*idx+prefix;
+        }
+        f.wrapped.at<float>(r,c)=static_cast<float>(wrapped);
+        if(quality && unsaturated && amplitude>=4 && amplitude>0)f.candidate.at<float>(r,c)=static_cast<float>(wrapped);
+        int other=0;prefix=0;for(int bit=4;bit>=0;--bit){prefix^=((word^weakMask)>>bit)&1;other=2*other+prefix;}
+        const double q=(idx+.5)/2-wrapped/(2*pi),qo=(other+.5)/2-wrapped/(2*pi);
+        const double k=std::round(q),ko=std::round(qo);
+        const bool stable=modulo(k-ko,16)==0 && .5-std::abs(q-k)>.05/(2*pi) && .5-std::abs(qo-ko)>.05/(2*pi);
+        if(quality && unsaturated && amplitude>=minModulation && amplitude>0 && (weakCount==0 || (weakCount==1 && stable))){
+            f.phase.at<float>(r,c)=static_cast<float>(modulo(wrapped+2*pi*k,cycle));f.optical.at<std::uint8_t>(r,c)=255;
+        }
+    }
+}
 struct Line {double slope=0,intercept=0,rms=0;};
 Line fitLine(const std::vector<int>& columns,int first,int last,int origin,const cv::Mat& depth,int row) {
     double sx=0,sy=0,sxx=0,sxy=0;const int n=last-first+1;
@@ -97,10 +133,14 @@ struct Reconstruction::Impl {
     cv::Mat K,radial,tangent,coeff,terms,center,scale,bounds,roi,normals,distances;
     double minModulation=0,minContrast=0,grayConfidence=0,saturation=0,minNormalized=0,maxClosure=0;
     bool opticalQuality=true;
+    std::string backend="cpu";
+#if RECONSTRUCTION_HAS_CUDA
+    std::unique_ptr<CudaReconstruction> gpu;
+#endif
     std::vector<float> pmin,pmax,pcenter,pscale,zmin,zmax,polynomial;
     std::vector<std::uint8_t> valid;
 
-    Impl(const fs::path& calibration,const fs::path& runtime) {
+    Impl(const fs::path& calibration,const fs::path& runtime,const std::string& requested) {
         cv::FileStorage f(runtime.string(),cv::FileStorage::READ);require(f.isOpened(),"Cannot open T16 runtime YAML.");
         require(std::string(f["format"])=="pst16_native_v1","Not a T16 native runtime configuration.");
         require(std::string(f["depth_calibration_sha256"])==sha256(calibration),"T16 calibration/model SHA256 mismatch.");
@@ -129,7 +169,37 @@ struct Reconstruction::Impl {
         pcenter=source.read<float>("/phase_center",H5T_NATIVE_FLOAT,n);pscale=source.read<float>("/phase_scale",H5T_NATIVE_FLOAT,n);
         zmin=source.read<float>("/depth_min",H5T_NATIVE_FLOAT,n);zmax=source.read<float>("/depth_max",H5T_NATIVE_FLOAT,n);
         polynomial=source.read<float>("/coeffs_map",H5T_NATIVE_FLOAT,n*(order+1));
+        require(requested=="auto" || requested=="cpu" || requested=="cuda","Invalid T16 reconstruction backend.");
+#if RECONSTRUCTION_HAS_CUDA
+        if(requested!="cpu") {
+            std::string reason;
+            if(recon::cudaPhaseAvailable(reason)) {
+                gpu=std::make_unique<CudaReconstruction>(w,h);gpu->setModel(cudaModel());backend="cuda";
+            } else require(requested!="cuda","T16 CUDA unavailable: "+reason);
+        }
+#else
+        require(requested!="cuda","T16 CUDA support was not built.");
+#endif
     }
+#if RECONSTRUCTION_HAS_CUDA
+    ContinuousModel cudaModel()const {
+        ContinuousModel m;m.width=w;m.height=h;m.terms=coeff.rows;m.planes=normals.rows;
+        m.reference=reference;m.inverseScale=inverseScale;
+        for(int j=0;j<2;++j){m.bounds[j]=bounds.at<double>(j);m.tangent[j]=tangent.at<double>(j);}
+        for(int j=0;j<4;++j)m.roi[j]=roi.at<double>(j);
+        m.intrinsics={{K.at<double>(0,0),K.at<double>(1,1),K.at<double>(0,2),K.at<double>(1,2),K.at<double>(0,1)}};
+        m.radialTerms=static_cast<int>(std::min<std::size_t>(3,radial.total()));
+        for(int j=0;j<m.radialTerms;++j)m.radial[j]=radial.at<double>(j);
+        for(int j=0;j<coeff.rows;++j) {
+            m.coefficients.push_back(coeff.at<double>(j));m.depthPowers.push_back(static_cast<int>(terms.at<double>(j,2)));
+            for(int c=0;c<w;++c)m.xPowers.push_back(std::pow((c-center.at<double>(0))/scale.at<double>(0),terms.at<double>(j,0)));
+            for(int r=0;r<h;++r)m.yPowers.push_back(std::pow((r-center.at<double>(1))/scale.at<double>(1),terms.at<double>(j,1)));
+        }
+        for(int j=0;j<normals.rows;++j){m.distances.push_back(distances.at<double>(j));
+            for(int k=0;k<3;++k)m.normals.push_back(normals.at<double>(j,k));}
+        return m;
+    }
+#endif
     std::size_t index(int r,int c)const{return static_cast<std::size_t>(c)*h+r;}
     std::array<double,2> ray(int row,int col)const {
         const double yd=(row+1-K.at<double>(1,2))/K.at<double>(1,1);
@@ -143,7 +213,7 @@ struct Reconstruction::Impl {
             x=(xd-dx)/factor;y=(yd-dy)/factor;
         }return {{x,y}};
     }
-    Frames decode(const fs::path& folder)const {
+    Frames decode(const fs::path& folder,const fs::path& cancelFile)const {
         require(!fs::exists(folder/"GC6.bmp") && !fs::exists(folder/"GC6_inv.bmp"),
                 "This folder contains legacy T40 images; T16 requires its matching 16-frame capture.");
         Frames f;
@@ -153,31 +223,19 @@ struct Reconstruction::Impl {
         for(int i=0;i<5;++i){f.a[i]=read("GC"+std::to_string(i+1)+".bmp");f.b[i]=read("GC"+std::to_string(i+1)+"_inv.bmp");}
         f.black=read("Black.bmp");f.white=read("White.bmp");
         f.wrapped=blank(h,w);f.candidate=blank(h,w);f.phase=blank(h,w);f.optical=cv::Mat::zeros(h,w,CV_8U);
-        for(int r=0;r<h;++r)for(int c=0;c<w;++c){
-            const double i1=f.ps[0].at<std::uint8_t>(r,c),i2=f.ps[1].at<std::uint8_t>(r,c),
-                i3=f.ps[2].at<std::uint8_t>(r,c),i4=f.ps[3].at<std::uint8_t>(r,c);
-            const double wrapped=modulo(std::atan2(i4-i2,i1-i3),2*pi),amplitude=.5*std::hypot(i4-i2,i1-i3);
-            const double black=f.black.at<std::uint8_t>(r,c),white=f.white.at<std::uint8_t>(r,c),contrast=white-black;
-            const double closure=std::abs(i1+i3-i2-i4)/std::max(4*amplitude,1.);
-            const bool quality=i1<saturation && i2<saturation && i3<saturation && i4<saturation &&
-                contrast>=minContrast && black<saturation && white<saturation &&
-                (!opticalQuality || (2*amplitude/std::max(contrast,1.)>=minNormalized && closure<=maxClosure));
-            int word=0,weakMask=0,weakCount=0,prefix=0,idx=0;bool unsaturated=true;
-            for(int bit=0;bit<5;++bit){const int a=f.a[bit].at<std::uint8_t>(r,c),b=f.b[bit].at<std::uint8_t>(r,c);
-                const bool weak=.5*std::abs(a-b)<=grayConfidence*std::max(contrast,0.);
-                word=2*word+(a>b);weakMask|=int(weak)<<(4-bit);weakCount+=weak;unsaturated=unsaturated && a<saturation && b<saturation;
-                prefix^=a>b;idx=2*idx+prefix;
-            }
-            f.wrapped.at<float>(r,c)=static_cast<float>(wrapped);
-            if(quality && unsaturated && amplitude>=4 && amplitude>0)f.candidate.at<float>(r,c)=static_cast<float>(wrapped);
-            int other=0;prefix=0;for(int bit=4;bit>=0;--bit){prefix^=((word^weakMask)>>bit)&1;other=2*other+prefix;}
-            const double q=(idx+.5)/2-wrapped/(2*pi),qo=(other+.5)/2-wrapped/(2*pi);
-            const double k=std::round(q),ko=std::round(qo);
-            const bool stable=modulo(k-ko,16)==0 && .5-std::abs(q-k)>.05/(2*pi) && .5-std::abs(qo-ko)>.05/(2*pi);
-            if(quality && unsaturated && amplitude>=minModulation && amplitude>0 && (weakCount==0 || (weakCount==1 && stable))){
-                f.phase.at<float>(r,c)=static_cast<float>(modulo(wrapped+2*pi*k,cycle));f.optical.at<std::uint8_t>(r,c)=255;
-            }
-        }
+        const PhaseParameters parameters{minModulation,minContrast,grayConfidence,saturation,minNormalized,maxClosure,opticalQuality};
+#if RECONSTRUCTION_HAS_CUDA
+        if(gpu) {
+            std::array<const std::uint8_t*,16> input{};
+            for(int j=0;j<4;++j)input[j]=f.ps[j].ptr<std::uint8_t>();
+            input[4]=f.black.ptr<std::uint8_t>();input[5]=f.white.ptr<std::uint8_t>();
+            for(int j=0;j<5;++j){input[6+2*j]=f.a[j].ptr<std::uint8_t>();input[7+2*j]=f.b[j].ptr<std::uint8_t>();}
+            gpu->decode(input,parameters,f.wrapped.ptr<float>(),f.candidate.ptr<float>(),f.phase.ptr<float>(),
+                        f.optical.ptr<std::uint8_t>(),[&]{cancelled(cancelFile);});
+        } else
+#endif
+        decodePixels(f,h,w,parameters);
+        cancelled(cancelFile);
         // Detect the known grouped/append naming mismatch before accepting a cloud.
         auto score=[&](const std::array<cv::Mat,4>& images){std::vector<double> errors;int pass=0;
             for(int r=0;r<h;r+=8)for(int c=0;c<w;c+=8){double v[4];bool ok=f.white.at<std::uint8_t>(r,c)-f.black.at<std::uint8_t>(r,c)>=20;
@@ -367,8 +425,13 @@ struct Reconstruction::Impl {
         auto timing=[&](const char* stage){const auto now=std::chrono::steady_clock::now();std::ostringstream text;
             text<<"[T16 timing] "<<stage<<"="<<std::fixed<<std::setprecision(6)<<std::chrono::duration<double>(now-started).count()<<" s";
             std::cout<<text.str()<<std::endl;started=now;};
-        cancelled(cancelFile);auto frames=decode(folder);timing("decode");auto prior=pixelDepth(frames,cancelFile);timing("pixel_depth");
+        std::cout<<"[T16 backend] "<<backend<<" (phase decode and continuous depth; recovery on CPU)"<<std::endl;
+        cancelled(cancelFile);auto frames=decode(folder,cancelFile);timing("decode");auto prior=pixelDepth(frames,cancelFile);timing("pixel_depth");
         Result out;out.phase=frames.phase;out.depth=blank(h,w);out.evidence=cv::Mat::zeros(h,w,CV_8U);
+#if RECONSTRUCTION_HAS_CUDA
+        if(gpu)gpu->continuous(frames.phase.ptr<float>(),prior.ptr<float>(),out.depth.ptr<float>(),[&]{cancelled(cancelFile);});
+        else
+#endif
         cv::parallel_for_(cv::Range(0,h),[&](const cv::Range& rows){
         for(int r=rows.start;r<rows.end;++r){if(r%128==0)cancelled(cancelFile);for(int c=0;c<w;++c){const float z=continuous(frames.phase.at<float>(r,c),prior.at<float>(r,c),r,c);out.depth.at<float>(r,c)=z;if(std::isfinite(z) && frames.optical.at<std::uint8_t>(r,c))out.evidence.at<std::uint8_t>(r,c)=255;}}
         },8);
@@ -386,7 +449,75 @@ struct Reconstruction::Impl {
         timing("point_output");std::cout<<"[T16] local points: "<<count<<std::endl;return out;
     }
 };
-Reconstruction::Reconstruction(const fs::path& calibration,const fs::path& runtime):data_(std::make_unique<Impl>(calibration,runtime)){}
+Reconstruction::Reconstruction(const fs::path& calibration,const fs::path& runtime,const std::string& backend):data_(std::make_unique<Impl>(calibration,runtime,backend)){}
 Reconstruction::~Reconstruction()=default;
 Result Reconstruction::reconstruct(const fs::path& folder,const fs::path& cancelFile)const{return data_->reconstruct(folder,cancelFile);}
+void runCudaSelfTests() {
+#if RECONSTRUCTION_HAS_CUDA
+    constexpr int h=129,w=263;
+    Frames f;
+    for(auto& p:f.ps)p=cv::Mat(h,w,CV_8U);
+    for(auto& p:f.a)p=cv::Mat(h,w,CV_8U);
+    for(auto& p:f.b)p=cv::Mat(h,w,CV_8U);
+    f.black=cv::Mat(h,w,CV_8U);f.white=cv::Mat(h,w,CV_8U);
+    std::array<std::uint8_t*,16> planes{};
+    for(int j=0;j<4;++j)planes[j]=f.ps[j].ptr<std::uint8_t>();
+    planes[4]=f.black.ptr<std::uint8_t>();planes[5]=f.white.ptr<std::uint8_t>();
+    for(int j=0;j<5;++j){planes[6+2*j]=f.a[j].ptr<std::uint8_t>();planes[7+2*j]=f.b[j].ptr<std::uint8_t>();}
+    std::uint32_t random=123456789;
+    for(int i=0;i<h*w;++i) {
+        for(auto p:planes){random=random*1664525u+1013904223u;p[i]=static_cast<std::uint8_t>(random>>24);}
+        if(i%3==0)continue;
+        const double angle=(i%1024)*2*pi/1024;
+        const int c=static_cast<int>(std::round(65*std::cos(angle))),s=static_cast<int>(std::round(65*std::sin(angle)));
+        planes[0][i]=128+c;planes[1][i]=128-s;planes[2][i]=128-c;planes[3][i]=128+s;
+        planes[4][i]=10;planes[5][i]=220;
+        const int binary=i%32,gray=binary^(binary>>1);
+        for(int j=0;j<5;++j){const bool on=(gray>>(4-j))&1;planes[6+2*j][i]=on?190:30;planes[7+2*j][i]=on?30:190;}
+        if(i%11==0)planes[14][i]=planes[15][i]=100;
+        if(i%23==0)planes[12][i]=planes[13][i]=100;
+        if(i%31==0)planes[0][i]=245;
+    }
+    planes[0][0]=0;planes[1][0]=255;planes[2][0]=255;planes[3][0]=0;
+    std::array<const std::uint8_t*,16> input{};std::copy(planes.begin(),planes.end(),input.begin());
+    CudaReconstruction gpu(w,h);
+    cv::Mat wrapped(h,w,CV_32F),candidate(h,w,CV_32F),phase(h,w,CV_32F),optical(h,w,CV_8U);
+    for(int mode=0;mode<6;++mode) {
+        const PhaseParameters options{mode/2==2?128.:(mode/2==1?0.:8.),20.,.05,245.,.2,.2,(mode&1)!=0};
+        f.wrapped=blank(h,w);f.candidate=blank(h,w);f.phase=blank(h,w);f.optical=cv::Mat::zeros(h,w,CV_8U);
+        decodePixels(f,h,w,options);
+        gpu.decode(input,options,wrapped.ptr<float>(),candidate.ptr<float>(),phase.ptr<float>(),optical.ptr<std::uint8_t>(),[]{});
+        const std::array<std::pair<cv::Mat,cv::Mat>,3> comparisons{{{f.wrapped,wrapped},{f.candidate,candidate},{f.phase,phase}}};
+        for(const auto& pair:comparisons)
+            for(int i=0;i<h*w;++i){const float a=pair.first.ptr<float>()[i],b=pair.second.ptr<float>()[i];
+                require(std::isfinite(a)==std::isfinite(b) && (!std::isfinite(a) || a==b),"T16 CPU/CUDA phase or validity mismatch");}
+        require(cv::countNonZero(f.optical!=optical)==0,"T16 CPU/CUDA optical evidence mismatch");
+    }
+    ContinuousModel m;m.width=w;m.height=h;m.terms=2;m.planes=2;m.radialTerms=2;
+    m.reference=400;m.inverseScale=.001;m.bounds={{300,500}};m.roi={{2,2,w-1.,h-1.}};
+    m.intrinsics={{1000,1000,w/2.,h/2.,.3}};
+    m.coefficients={10,8};m.depthPowers={0,1};m.xPowers.assign(2*w,1.);m.yPowers.assign(2*h,1.);
+    m.normals={0,0,1,0,0,1};m.distances={350,450};gpu.setModel(m);
+    phase.setTo(10);cv::Mat prior(h,w,CV_32F,cv::Scalar(400)),depth(h,w,CV_32F);
+    for(int i=0;i<h*w;++i){if(i%3==0)prior.ptr<float>()[i]=missing;if(i%7==0)phase.ptr<float>()[i]=missing;}
+    gpu.continuous(phase.ptr<float>(),prior.ptr<float>(),depth.ptr<float>(),[]{});
+    for(int r=0;r<h;++r)for(int c=0;c<w;++c) {
+        const bool valid=std::isfinite(phase.at<float>(r,c)) &&
+            (std::isfinite(prior.at<float>(r,c)) || (r>0 && r<h-1 && c>0 && c<w-1));
+        require(std::isfinite(depth.at<float>(r,c))==valid && (!valid || depth.at<float>(r,c)==400),
+                "T16 CUDA analytic plane, missing phase or ROI guard failed");
+    }
+    m.coefficients[1]=0;gpu.setModel(m);
+    gpu.continuous(phase.ptr<float>(),prior.ptr<float>(),depth.ptr<float>(),[]{});
+    for(int i=0;i<h*w;++i)require(!std::isfinite(depth.ptr<float>()[i]),"T16 CUDA accepted a zero model derivative");
+    int checks=0;bool stopped=false;
+    try {gpu.decode(input,PhaseParameters{8,20,.05,245,.2,.2,true},wrapped.ptr<float>(),candidate.ptr<float>(),
+                    phase.ptr<float>(),optical.ptr<std::uint8_t>(),[&]{if(++checks>19)throw std::runtime_error("test stop");});}
+    catch(const std::runtime_error& error){stopped=std::string(error.what())=="test stop";}
+    require(stopped,"T16 CUDA did not check cancellation between image blocks");
+    std::cout<<"T16 CUDA phase/evidence differential, analytic depth/ROI and cancellation tests passed."<<std::endl;
+#else
+    throw std::runtime_error("T16 CUDA self-test requires RECONSTRUCTION_ENABLE_CUDA");
+#endif
+}
 } // namespace t16

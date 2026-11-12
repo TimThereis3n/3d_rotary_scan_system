@@ -888,6 +888,7 @@ void runPhaseBackendSelfTest(const fs::path& directory) {
         if (cv::countNonZero(a != b)) throw std::runtime_error("CPU/CUDA optical rejection mismatch");
     }
     if (maxError != 0.0) throw std::runtime_error("CPU/CUDA phase numeric mismatch");
+    t16::runCudaSelfTests();
     std::cout << "CPU/CUDA phase differential tests passed; max error=" << maxError << " rad\n";
 #else
     (void)directory;
@@ -4000,9 +4001,8 @@ int main(int argc, char** argv) {
         const ProgramOptions options = parseArguments(argc, argv);
         reconstructionFrames = options.patternFrames;
         if(options.patternFrames==16) {
-            if(options.reconstructionBackend=="cuda") throw std::runtime_error("T16 currently uses the verified CPU backend.");
             t16CancellationFile=options.cancellationFile;
-            t16Reconstruction=std::make_unique<t16::Reconstruction>(options.calibrationFile,options.cameraFile);
+            t16Reconstruction=std::make_unique<t16::Reconstruction>(options.calibrationFile,options.cameraFile,options.reconstructionBackend);
         }
         reconstructionBackend = options.reconstructionBackend;
         reconstructionCache = options.reconstructionCache;

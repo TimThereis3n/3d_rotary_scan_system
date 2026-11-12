@@ -1,5 +1,23 @@
 # Optional CUDA phase reconstruction
 
+## T16 support (2026-11-12)
+
+T16 now accelerates its 16-frame phase/Gray decoding and continuous depth mapping
+on CUDA. The same build options below retain the legacy T40 decoder. Use
+`--pattern-set t16-gc5 --reconstruction-backend auto|cpu|cuda`; GUI defaults use
+`auto`. An unavailable device falls back only in `auto`; explicit CUDA requests
+and runtime failures report errors. `[T16 backend]` identifies the actual path.
+Prior correction, seam/surface recovery, point order, filtering and registration
+retain the CPU algorithms and thresholds. Windows CPU builds need no CUDA SDK.
+
+On Jetson, five old views (2,861,735 raw points) produced identical CPU/CUDA
+phase/depth/evidence/PLY files and poses. Three-view replay with GUI defaults had
+CPU/CUDA medians of 16.27734/12.91176 seconds (20.67651% shorter, three runs each).
+This includes initialization and transfer, rather than kernel timing alone.
+The deployed path, exact checks, rollback and scope are in the
+[T16 CUDA report](reports/T16_CUDA_20261112.md). The following 18-frame decoder
+details describe the retained T40 implementation.
+
 The CUDA build accelerates the existing 18-frame Mono8 phase-shift/Gray-code
 decoder and its saturation, confidence, boundary-recovery and optical-quality
 checks. Depth evaluation, depth filtering, point-cloud filtering, ICP and fusion
