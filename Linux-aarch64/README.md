@@ -3,6 +3,8 @@
 面向 Jetson Orin NX 的 Linux ARM64。标准架构名称为 **aarch64**，不是 x86-64。
 共享业务源码在根目录 `applications/` 和 `drivers/`，不复制一份 Windows 算法。
 
+2026-11-12：最新测量/拟合/编辑、自动清理、T16 CPU 并行及 ICP 停止修复已部署 Jetson，旧图逐文件与位姿回归通过；独立手机发布服务已部署，K70 用户确认下载和旋转查看点云。清理测试现纳入部署检查。此同步基线保留旧 T40 CUDA，T16 CUDA 另行开发；详见[同步报告](../applications/reconstruction_cpp/reports/JETSON_SYNC_20261112.md)。
+
 2026-11-06：Jetson GUI现已同步Windows的16像素周期、16帧T16流程，使用新实测标定及配套连续映射，普通merged默认、visibility可选且默认关闭。T16当前使用CPU，既有T40 CUDA路径仍保留。板端5组与Windows深度/XYZ完全一致，4组在线回放与融合验证通过，详见[Jetson T16同步报告](../applications/reconstruction_cpp/reports/JETSON_T16_SYNC_20261106.md)。
 
 从仓库根目录，在 WSL Ubuntu 22.04 中执行：

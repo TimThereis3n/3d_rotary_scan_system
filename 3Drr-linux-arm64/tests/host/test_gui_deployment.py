@@ -10,7 +10,7 @@ import unittest
 
 ARM64_ROOT = Path(__file__).resolve().parents[2]
 GUI_BINARIES = (
-    "reconstruction_gui", "manual_alignment_test", "point_cloud_preview_test", "mesh_processing_test", "task_paths_test",
+    "reconstruction_gui", "cloud_cleanup_test", "manual_alignment_test", "point_cloud_preview_test", "mesh_processing_test", "task_paths_test",
     "camera_parameters_test", "hardware_protocol_test", "hardware_controls_test",
     "dlp_read_timing_test",
 )
@@ -157,6 +157,11 @@ else:
 
     def test_missing_gui_test_fails_before_ssh(self):
         (self.work / "build/reconstruction_gui/hardware_controls_test").unlink()
+        self.assertNotEqual(self.run_script("deploy-gui.sh").returncode, 0)
+        self.assertFalse((self.root / "contacts").exists())
+
+    def test_missing_cloud_cleanup_test_fails_before_ssh(self):
+        (self.work / "build/reconstruction_gui/cloud_cleanup_test").unlink()
         self.assertNotEqual(self.run_script("deploy-gui.sh").returncode, 0)
         self.assertFalse((self.root / "contacts").exists())
 

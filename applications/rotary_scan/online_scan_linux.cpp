@@ -325,6 +325,10 @@ int replayProducer(const Options& o) {
         fs::copy_file(o.replay / "capture_schedule.csv", o.images / "capture_schedule.csv");
     }
     for (int id = 1; id <= o.groups; ++id) {
+        if (!o.cancellation.empty() && fs::exists(o.cancellation)) {
+            std::cout << "[Replay] cancelled; remaining groups skipped." << std::endl;
+            return 1;
+        }
         const fs::path source = o.replay / groupName(id);
         const fs::path destination = o.images / groupName(id);
         if (capture_completion::snapshot(source,o.frames()).empty())
@@ -335,7 +339,13 @@ int replayProducer(const Options& o) {
         capture_completion::publish(destination,o.frames());
         std::cout << "[Replay] published " << groupName(id) << std::endl;
         if (o.replayFailAfter == id) return 23;
-        if (id < o.groups) std::this_thread::sleep_for(std::chrono::milliseconds(o.replayDelayMs));
+        if (id < o.groups) {
+            const auto next=std::chrono::steady_clock::now()+std::chrono::milliseconds(o.replayDelayMs);
+            while (std::chrono::steady_clock::now()<next) {
+                if (!o.cancellation.empty() && fs::exists(o.cancellation)) return 1;
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            }
+        }
     }
     return 0;
 }
@@ -404,6 +414,8 @@ int main(int argc, char** argv) try {
     ConsumerGuard consumerGuard(consumer, o.output, o.cancellation);
     const auto startupDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
     while (!fs::is_regular_file(o.output / "pipeline.ready")) {
+        if (fs::exists(o.cancellation))
+            throw std::runtime_error("Online run cancelled before capture startup; hardware was not opened.");
         int exitCode = 0;
         if (consumer.tryWait(exitCode)) {
             consumerGuard.joined();
@@ -415,6 +427,8 @@ int main(int argc, char** argv) try {
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
     }
 
+    if (fs::exists(o.cancellation))
+        throw std::runtime_error("Online run cancelled before capture startup; hardware was not opened.");
     const int captureGroups = o.replay.empty() ? 24 : o.groups;
     const fs::path producerExecutable = o.replay.empty() ? rotary : fs::absolute(argv[0]);
     std::vector<std::string> producerArgs;

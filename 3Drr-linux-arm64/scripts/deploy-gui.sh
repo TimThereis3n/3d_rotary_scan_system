@@ -29,7 +29,7 @@ test -f "$repo_root/applications/reconstruction_gui/GUI.png"
 # The GUI and online launcher resolve backends relative to applications/.
 # Validate every executable before making any changes on the target.
 gui_binaries=(
-    reconstruction_gui manual_alignment_test point_cloud_preview_test mesh_processing_test task_paths_test
+    reconstruction_gui cloud_cleanup_test manual_alignment_test point_cloud_preview_test mesh_processing_test task_paths_test
     camera_parameters_test hardware_protocol_test hardware_controls_test
     dlp_read_timing_test
 )
@@ -60,6 +60,7 @@ fi
 ssh -o BatchMode=yes "$target" "mkdir -p '$target_dir/lib' '$target_dir/plugins/platforms' '$target_dir/plugins/xcbglintegrations'"
 
 rsync -a -- "$build_dir/reconstruction_gui" \
+    "$build_dir/cloud_cleanup_test" \
     "$build_dir/manual_alignment_test" \
     "$build_dir/point_cloud_preview_test" \
     "$build_dir/mesh_processing_test" \

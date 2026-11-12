@@ -37,7 +37,7 @@ cmake -S "$repo_root/applications/reconstruction_gui" -B "$build_dir" -G Ninja \
 cmake --build "$build_dir" --parallel "${THREEDRR_JOBS:-2}"
 
 mkdir -p "$work_root/logs"
-for binary in reconstruction_gui manual_alignment_test point_cloud_preview_test mesh_processing_test task_paths_test \
+for binary in reconstruction_gui cloud_cleanup_test manual_alignment_test point_cloud_preview_test mesh_processing_test task_paths_test \
     camera_parameters_test hardware_protocol_test hardware_controls_test \
     dlp_read_timing_test; do
     path="$build_dir/$binary"

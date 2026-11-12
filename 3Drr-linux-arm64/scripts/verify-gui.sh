@@ -14,7 +14,7 @@ export QT_QPA_PLATFORM_PLUGIN_PATH="$app_dir/plugins/platforms"
 export QT_QPA_PLATFORM=offscreen
 
 test "$(uname -m)" = aarch64
-for binary in reconstruction_gui manual_alignment_test point_cloud_preview_test mesh_processing_test task_paths_test \
+for binary in reconstruction_gui cloud_cleanup_test manual_alignment_test point_cloud_preview_test mesh_processing_test task_paths_test \
     camera_parameters_test hardware_protocol_test hardware_controls_test \
     dlp_read_timing_test \
     applications/reconstruction_cpp/build/ICP_reconstruction \
@@ -48,7 +48,7 @@ for plugin in "$app_dir/plugins/platforms/libqxcb.so" \
 done
 
 cd "$app_dir"
-for test_binary in manual_alignment_test point_cloud_preview_test mesh_processing_test task_paths_test \
+for test_binary in cloud_cleanup_test manual_alignment_test point_cloud_preview_test mesh_processing_test task_paths_test \
     camera_parameters_test hardware_protocol_test hardware_controls_test \
     dlp_read_timing_test; do
     printf '\n[run] %s\n' "$test_binary"
