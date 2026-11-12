@@ -1,0 +1,4 @@
+# Optional local QR generation; the HTTPS/model service itself uses only stdlib.
+qrcode==8.2
+pypng==0.20220715.0
+colorama==0.4.6; sys_platform == 'win32'

@@ -23,6 +23,7 @@
 | [旋转采集与在线扫描](applications/rotary_scan/README.md) | 24 视角采集及边采集、边重建、增量配准 |
 | [C++ 重建](applications/reconstruction_cpp/README.md) | 深度生成、点云处理、旋转配准与融合 |
 | [重建 GUI](applications/reconstruction_gui/README.md) | Qt 硬件控制、参数设置、任务状态和点云预览 |
+| [手机扫描伴侣](applications/mobile_companion/README.md) | Android 点云/网格查看、离线模型库和独立 HTTPS 结果发布服务 |
 | [MATLAB 重建](applications/reconstruction_matlab/README.md) | 标定、解相位、重建和 ICP 对照 |
 | [采集数据目录](applications/image_saved/README.md) | 本地标定图和扫描数据布局 |
 | [驱动目录导航](drivers/README.md) | 相机、投影仪和平台控制模块 |
