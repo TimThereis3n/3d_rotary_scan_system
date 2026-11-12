@@ -4,7 +4,9 @@
 #include <opencv2/imgcodecs.hpp>
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
+#include <chrono>
 #include <cstdint>
 #include <deque>
 #include <fstream>
@@ -311,13 +313,18 @@ struct Reconstruction::Impl {
         for(int r=0;r<h;++r){push(r,0);push(r,w-1);}for(int c=0;c<w;++c){push(0,c);push(h-1,c);}
         while(!queue.empty()){const auto p=queue.front();queue.pop_front();push(p.y-1,p.x);push(p.y+1,p.x);push(p.y,p.x-1);push(p.y,p.x+1);}
         std::vector<cv::Point> targets;for(int c=0;c<w;++c)for(int r=0;r<h;++r)if(!exterior.at<std::uint8_t>(r,c) && !std::isfinite(depth.at<float>(r,c)) && std::isfinite(f.candidate.at<float>(r,c)))targets.emplace_back(c,r);
-        std::vector<bool> mask(targets.size(),false),blocked(targets.size(),false);std::vector<float> phases(targets.size(),missing);
+        // Each target is independent within a radius. Use bytes rather than
+        // packed vector<bool> bits so different workers never share a write.
+        std::vector<std::uint8_t> mask(targets.size(),0),blocked(targets.size(),0);std::vector<float> phases(targets.size(),missing);
+        require(targets.size()<=static_cast<std::size_t>(std::numeric_limits<int>::max()),"Too many T16 recovery targets.");
         using V=Eigen::Matrix<double,6,1>;using M=Eigen::Matrix<double,6,6>;
         struct Neighbor{int dx,dy;V b;double weight;};
         for(int radius:{6,10,16,24}){cancelled(cancelFile);std::vector<Neighbor> neighbors;
             for(int dx=-radius;dx<=radius;++dx)for(int dy=-radius;dy<=radius;++dy){const double u=double(dx)/radius,v=double(dy)/radius;V b;b<<1,u,v,u*u,u*v,v*v;neighbors.push_back({dx,dy,b,std::exp(-(dx*dx+dy*dy)/(2*std::pow(radius*.6,2)))});}
-            std::size_t accepted=0;
-            for(std::size_t id=0;id<targets.size();++id){if(id%256==0)cancelled(cancelFile);const auto target=targets[id];
+            std::atomic<std::size_t> accepted{0};
+            cv::parallel_for_(cv::Range(0,static_cast<int>(targets.size())),[&](const cv::Range& range){
+            std::size_t localAccepted=0;
+            for(int item=range.start;item<range.end;++item){const auto id=static_cast<std::size_t>(item);if(id%256==0)cancelled(cancelFile);const auto target=targets[id];
                 std::array<M,4> matrices;std::array<V,4> rhs;double zz[4]={},weight[4]={};int counts[4]={};
                 for(int s=0;s<4;++s){matrices[s].setZero();rhs[s].setZero();}
                 for(const auto& neighbor:neighbors){const int r=target.y+neighbor.dy,c=target.x+neighbor.dx;if(r<0 || c<0 || r>=h || c>=w)continue;const double z=anchors.at<float>(r,c);if(!std::isfinite(z))continue;
@@ -345,18 +352,28 @@ struct Reconstruction::Impl {
                 if(!(std::abs(z-zprior)<=.4))continue;
                 if(mask[id] && std::abs(depth.at<float>(target.y,target.x)-z)>.1)blocked[id]=true;
                 if(blocked[id]){mask[id]=false;depth.at<float>(target.y,target.x)=missing;phases[id]=missing;continue;}
-                if(!mask[id]){depth.at<float>(target.y,target.x)=z;phases[id]=phase;mask[id]=true;}++accepted;
-            }std::cout<<"[T16] quadratic radius "<<radius<<": "<<accepted<<" accepted observations"<<std::endl;
+                if(!mask[id]){depth.at<float>(target.y,target.x)=z;phases[id]=phase;mask[id]=true;}++localAccepted;
+            }
+            accepted.fetch_add(localAccepted,std::memory_order_relaxed);
+            },8);
+            std::cout<<"[T16] quadratic radius "<<radius<<": "<<accepted.load()<<" accepted observations"<<std::endl;
         }
         std::size_t count=0;for(std::size_t id=0;id<targets.size();++id)if(mask[id]){const auto p=targets[id];
             if(!grayAccept(phases[id],f.candidate.at<float>(p.y,p.x),p.y,p.x,f))depth.at<float>(p.y,p.x)=missing;else ++count;}
         std::cout<<"[T16] quadratic recovery: "<<count<<std::endl;
     }
     Result reconstruct(const fs::path& folder,const fs::path& cancelFile)const {
-        cancelled(cancelFile);auto frames=decode(folder);auto prior=pixelDepth(frames,cancelFile);
+        auto started=std::chrono::steady_clock::now();
+        auto timing=[&](const char* stage){const auto now=std::chrono::steady_clock::now();std::ostringstream text;
+            text<<"[T16 timing] "<<stage<<"="<<std::fixed<<std::setprecision(6)<<std::chrono::duration<double>(now-started).count()<<" s";
+            std::cout<<text.str()<<std::endl;started=now;};
+        cancelled(cancelFile);auto frames=decode(folder);timing("decode");auto prior=pixelDepth(frames,cancelFile);timing("pixel_depth");
         Result out;out.phase=frames.phase;out.depth=blank(h,w);out.evidence=cv::Mat::zeros(h,w,CV_8U);
-        for(int r=0;r<h;++r){if(r%128==0)cancelled(cancelFile);for(int c=0;c<w;++c){const float z=continuous(frames.phase.at<float>(r,c),prior.at<float>(r,c),r,c);out.depth.at<float>(r,c)=z;if(std::isfinite(z) && frames.optical.at<std::uint8_t>(r,c))out.evidence.at<std::uint8_t>(r,c)=255;}}
-        const auto anchors=out.depth.clone();recoverSeams(out.depth,frames);recoverQuadratic(out.depth,anchors,frames,cancelFile);
+        cv::parallel_for_(cv::Range(0,h),[&](const cv::Range& rows){
+        for(int r=rows.start;r<rows.end;++r){if(r%128==0)cancelled(cancelFile);for(int c=0;c<w;++c){const float z=continuous(frames.phase.at<float>(r,c),prior.at<float>(r,c),r,c);out.depth.at<float>(r,c)=z;if(std::isfinite(z) && frames.optical.at<std::uint8_t>(r,c))out.evidence.at<std::uint8_t>(r,c)=255;}}
+        },8);
+        timing("continuous");const auto anchors=out.depth.clone();recoverSeams(out.depth,frames);timing("seams");
+        recoverQuadratic(out.depth,anchors,frames,cancelFile);timing("quadratic");
         int count=0;for(int r=0;r<h;++r)for(int c=0;c<w;++c){
             const bool finite=std::isfinite(out.depth.at<float>(r,c));count+=finite;
             // Match the MATLAB final-mask rule, including a measured pixel
@@ -366,7 +383,7 @@ struct Reconstruction::Impl {
         out.points.create(count,3,CV_32F);int id=0;
         for(int c=0;c<w;++c)for(int r=0;r<h;++r){const double z=out.depth.at<float>(r,c);if(!std::isfinite(z))continue;const auto direction=ray(r,c);
             out.points.at<float>(id,0)=static_cast<float>(direction[0]*z);out.points.at<float>(id,1)=static_cast<float>(direction[1]*z);out.points.at<float>(id,2)=static_cast<float>(z);++id;}
-        std::cout<<"[T16] local points: "<<count<<std::endl;return out;
+        timing("point_output");std::cout<<"[T16] local points: "<<count<<std::endl;return out;
     }
 };
 Reconstruction::Reconstruction(const fs::path& calibration,const fs::path& runtime):data_(std::make_unique<Impl>(calibration,runtime)){}
