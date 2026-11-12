@@ -81,6 +81,32 @@ python applications/reconstruction_cpp/compare_fusion_outputs.py `
 
 近邻覆盖不是尺寸准确率，也不表示某条原始观测参与了输出；参与情况以保存分类为准。普通/支持输出分别体素平均，不是严格子集，输出点数相减不是被删的原始观测数。来源计数包含跨组重复观测，人工框中可能包含背景。旧大卫对比显示支持输出减少散点，同时眼部存在支持不足造成的覆盖损失；本工具不更改默认融合、阈值、位姿或 GUI。回归命令沿用上面的 `test_*.py`。
 
+### 单方位细节保留的独立离线试验
+
+`trial_detail_retention.py` 在已有支持输出上添加独立候选层，不改变引擎或默认融合。依赖 Python、NumPy、SciPy、h5py、Pillow、Matplotlib。需要上述点云/深度/相机/区域 JSON、保存融合分类，以及与每组 `reconstruction_stats.mat` 中 `inputDir` 一致的 16 帧原始采集目录。会拒绝来源不符、点序或回投不符、原图尺寸不符的数据；该试验要求原采集目录可用。
+
+```powershell
+python applications/reconstruction_cpp/trial_detail_retention.py `
+  --report applications/PST16_CyclicGC/matlab/results/multiview16_measured_20261105/registration/scan_run.json `
+  --cloud-dir applications/PST16_CyclicGC/matlab/results/multiview16_measured_20261105/local_clouds `
+  --maps-dir applications/PST16_CyclicGC/matlab/results/multiview16_measured_20261105/groups `
+  --capture-dir applications/PST16_CyclicGC/image_saved/rotary_objects/david16_trial_order_fixed `
+  --fusion-dir applications/PST16_CyclicGC/matlab/results/multiview16_measured_20261105/fusion `
+  --merged applications/PST16_CyclicGC/matlab/results/multiview16_measured_20261105/registration/rotary_icp_merged.ply `
+  --supported applications/PST16_CyclicGC/matlab/results/multiview16_measured_20261105/fusion/fusion_supported.ply `
+  --camera applications/reconstruction_cpp/camera_calibration.yml `
+  --regions regions.json `
+  --output applications/reconstruction_cpp/build/detail_retention_run
+```
+
+规则依次为：已有 `unknown`、一个 PAN 方位支持、没有任何保存的冲突、直接测量标记；PS1～4/White/Black 中幅值 ≥8、对比度 ≥20、调制度 ≥0.6、闭合误差 ≤0.1、最大强度 <245；源视角直接测量点的 8 近邻（含查询点）最远 ≤0.5 mm、PCA RMS ≤0.06 mm、最小/次小特征值比 ≤0.05、视向余弦 ≥0.3。支持点占据的固定零原点 0.5 mm 格按 26 邻接连通，以包含原支持点最多的分量作附着参考，候选到该部分 ≤1.5 mm。该规则假设主要对象连通，多物体或断裂模型需另行验证。`--all-support-anchors` 可关闭连通约束，作为散点回流消融；`--no-render` 只输出点云和统计。
+
+全部原支持点及顺序保持，候选按固定零原点 0.2 mm 格平均，排除已有支持占据格。输出无颜色 double XYZ PLY，支持输入为 float 时其数值也逐值保持。`trial_supported_plus_details.ply` 为完整试验模型，`candidate_details.ply` 为新增层，`strict_supported_plus_details.ply` 为调制度 ≥0.8、附着距离 ≤0.75 mm 的严格对照。HTML 提供普通/支持/试验同相机、比例、点半径、光照三列图；`coverage.csv`、`strict_coverage.csv`、`source_counts.csv`、完整 JSON、输入 SHA256、逐组候选索引/质量 NPZ 和新增体素计数可供复核。输出必须使用源目录外的新目录。
+
+人工区域只用于展示和评价，不筛候选。覆盖采用普通输出到完整支持/试验模型 ≤0.5 mm 精确近邻；它不表示准确率，新增单方位候选也没有获得新的跨方位验证。框外计数只作为背景风险代理，不能证明框内没有散点或模型没有重影。旧大卫主连通试验新增 454 点，眼部覆盖 96.66789%→97.33333%，框外没有新增；无连通约束则新增 965 点、框外新增 472 点。默认生产流程保持不变。
+
+相关回归：`python -m unittest discover -s applications/reconstruction_cpp -p "test_*.py" -v`。包含光学异常、单方位/冲突约束、几何异常、负坐标体素、连通点数权重、三列渲染、输入来源和输出保护及支持点逐值保持。
+
 ## 一次启动采集、重建与拼接（Windows）
 
 在项目根目录运行：
