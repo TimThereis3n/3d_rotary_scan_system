@@ -1,4 +1,5 @@
 #include "mesh_page.h"
+#include "mesh_limits.h"
 #include "point_cloud_viewer.h"
 
 #include <QCheckBox>
@@ -37,7 +38,7 @@ MeshPage::MeshPage(QWidget* parent) : QWidget(parent) {
     method_=new QComboBox(parameters); method_->setObjectName(QStringLiteral("meshMethodCombo"));
     method_->addItems({QStringLiteral("封闭网格（含大开口）"),QStringLiteral("局部网格（保留开口）")});
     closedDepth_=new QSpinBox(parameters); closedDepth_->setObjectName(QStringLiteral("meshClosedDepthSpin"));
-    closedDepth_->setRange(6,9); closedDepth_->setValue(8);
+    closedDepth_->setRange(mesh_limits::minimumClosedDepth,mesh_limits::maximumClosedDepth); closedDepth_->setValue(8);
     closedDepth_->setToolTip(QStringLiteral("越高细节越丰富，计算时间和内存开销也越大"));
     form->addRow(QStringLiteral("网格方式"),method_);
     form->addRow(QStringLiteral("闭合网格精细度"),closedDepth_);
@@ -46,7 +47,8 @@ MeshPage::MeshPage(QWidget* parent) : QWidget(parent) {
         s->setRange(lo,hi); s->setDecimals(2); s->setSingleStep(.1); s->setValue(value); s->setSuffix(QStringLiteral(" mm")); return s;
     };
     voxel_ = spin(QStringLiteral("meshVoxelSpin"),0,20,.3);
-    voxel_->setToolTip(QStringLiteral("0 表示不降采样；采样后最多处理 750000 点"));
+    voxel_->setSingleStep(.01);
+    voxel_->setToolTip(QStringLiteral("0 表示不降采样；采样后最多处理 %1 点").arg(qulonglong(mesh_limits::maximumSampledPoints)));
     normals_ = new QSpinBox(parameters); normals_->setObjectName(QStringLiteral("meshNormalNeighborsSpin")); normals_->setRange(3,200); normals_->setValue(20);
     edge_ = spin(QStringLiteral("meshMaximumEdgeSpin"),.01,100,1.5);
     fill_ = new QCheckBox(QStringLiteral("填充小孔洞"), parameters); fill_->setObjectName(QStringLiteral("meshFillHolesCheck")); fill_->setChecked(true);

@@ -1,4 +1,5 @@
 #include "mesh_processing.h"
+#include "mesh_limits.h"
 #include "point_cloud_data.h"
 
 #include <QDataStream>
@@ -295,7 +296,7 @@ MeshResult reconstructMesh(const QString& path, const MeshOptions& options) {
             !std::isfinite(options.maximumEdgeMM) || options.maximumEdgeMM <= 0 ||
             options.normalNeighbors < 3 || options.normalNeighbors > 200 ||
             (options.fillHoles && (!std::isfinite(options.maximumHoleRadiusMM) || options.maximumHoleRadiusMM <= 0)) ||
-            options.closedDepth<6 || options.closedDepth>9 || options.bottomAxis<0 || options.bottomAxis>2 ||
+            options.closedDepth<mesh_limits::minimumClosedDepth || options.closedDepth>mesh_limits::maximumClosedDepth || options.bottomAxis<0 || options.bottomAxis>2 ||
             !std::isfinite(options.bottomInsetMM) || options.bottomInsetMM<0)
             throw std::runtime_error("Invalid meshing parameters");
         auto loaded = loadPlyPointCloud(path);
@@ -313,8 +314,8 @@ MeshResult reconstructMesh(const QString& path, const MeshOptions& options) {
         }
         if (cloud->size() < size_t(options.normalNeighbors + 1))
             throw std::runtime_error("Too few points after sampling; reduce voxel size or normal neighbors");
-        if (cloud->size() > 750000)
-            throw std::runtime_error("More than 750000 sampled points; increase voxel size before meshing");
+        if (cloud->size() > mesh_limits::maximumSampledPoints)
+            throw std::runtime_error("More than " + std::to_string(mesh_limits::maximumSampledPoints) + " sampled points; increase voxel size before meshing");
         auto normals = pcl::make_shared<pcl::PointCloud<pcl::Normal>>();
         pcl::NormalEstimation<pcl::PointXYZ, pcl::Normal> estimator;
         auto search = pcl::make_shared<pcl::search::KdTree<pcl::PointXYZ>>();
