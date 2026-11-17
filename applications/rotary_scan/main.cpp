@@ -809,6 +809,7 @@ int main(int argc, char* argv[]) try
 
     bool allGroupsSucceeded = true;
     bool stopRequested = false;
+    int capturedGroups = 0, skippedGroups = 0;
     for (int group = 1; group <= config.groupCount; ++group) {
         if (!config.cancelFile.empty() && std::filesystem::exists(config.cancelFile)) {
             std::cout << "[Capture] stop requested before group " << group
@@ -850,6 +851,7 @@ int main(int argc, char* argv[]) try
             moveTilt(platformPtr, pose.mechanicalTiltDeg);
 
         bool captured = false;
+        bool skipped = false;
         if (config.demo) {
             // The DLP runs one complete pattern sequence at the current pose.
             // No camera is opened and no image directory is created in demo mode.
@@ -867,7 +869,7 @@ int main(int argc, char* argv[]) try
                             if (attempt == 3) {
                                 camera.reset();
                                 camera=std::make_unique<BaslerCamera>();
-                                if (!camera->init(cameraParams)) return capture_retry::Outcome::Abort;
+                                if (!camera->init(cameraParams)) return capture_retry::Outcome::Retry;
                                 PreparePatternProjection();
                             }
                         }
@@ -894,6 +896,14 @@ int main(int argc, char* argv[]) try
                     });
                 captured = outcome == capture_retry::Outcome::Success;
                 if (outcome == capture_retry::Outcome::Cancelled) stopRequested = true;
+                if (outcome == capture_retry::Outcome::Exhausted && !cancelled()) {
+                    capture_completion::publishSkipped(folder, "Capture failed after 3 attempts");
+                    skipped = true;
+                    std::cout << "[GroupSkipped] " << group << '/' << config.groupCount
+                              << "; continuing with the original next pose.\n";
+                    StopProjection();
+                    PreparePatternProjection();
+                }
                 if (captured) std::cout << "[Group " << group << "] published capture.ready\n";
             } catch (const std::exception& error) {
                 std::cerr << "[Group " << group << "] capture recovery failed: " << error.what() << '\n';
@@ -916,13 +926,16 @@ int main(int argc, char* argv[]) try
         runLog << "capture_end," << group << ',' << pose.position << ','
                << pose.mechanicalTiltDeg << ',' << config.panSpeed << ','
                << config.panWaitMs << ',' << config.usePlatform << ','
-               << (captured ? (config.demo ? "demo_projection_completed" : "images_saved") : "failed")
+               << (skipped ? "skipped_after_retries" : captured ?
+                   (config.demo ? "demo_projection_completed" : "images_saved") : "failed")
                << '\n' << std::flush;
-        if (!captured || !runLog) {
+        if ((!captured && !skipped) || !runLog) {
             std::cerr << "[Group " << group << "] image capture failed.\n";
             allGroupsSucceeded = false;
             break;
         }
+        capturedGroups += captured;
+        skippedGroups += skipped;
         if (!config.cancelFile.empty() && std::filesystem::exists(config.cancelFile)) {
             std::cout << "[Capture] stop requested; group " << group
                       << " completed, stopping before the next pose.\n";
@@ -931,6 +944,8 @@ int main(int argc, char* argv[]) try
             break;
         }
     }
+
+    if (!config.demo && capturedGroups == 0) allGroupsSucceeded = false;
 
     // Return to the horizontal arm angle, complete the missing eighth
     // forward azimuth step, then issue the measured reverse command and
@@ -1002,11 +1017,12 @@ int main(int argc, char* argv[]) try
     if (dlpReady) releaseDlp();
     runLog << "run_end,0,0,90," << config.panSpeed << ',' << config.panWaitMs
            << ',' << config.usePlatform << ','
-           << (allGroupsSucceeded ? "finished" : "failed") << '\n' << std::flush;
+           << (allGroupsSucceeded ? (skippedGroups ? "finished_with_skips" : "finished") : "failed") << '\n' << std::flush;
     if (!runLog) allGroupsSucceeded = false;
 
     std::cout << "\n[Done] rotary scan "
               << (allGroupsSucceeded ? "finished" : "finished with errors")
+              << "; captured=" << capturedGroups << ", skipped=" << skippedGroups
               << std::endl;
     return stopRequested ? 130 : allGroupsSucceeded ? 0 : 1;
 }

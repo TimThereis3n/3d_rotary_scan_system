@@ -294,12 +294,19 @@ int wmain(int argc,wchar_t** argv) try {
             }
             const auto folder=images/groupName(id);
             fs::create_directories(folder);
-            // The replay writes complete files before publishing exactly the same
-            // manifest as rotary_scan; no original image or result is modified.
-            for (const auto& name:capture_completion::patternNames(frames))
-                fs::copy_file(replay/groupName(id)/name,folder/name);
-            capture_completion::publish(folder,frames);
-            std::cout << "[Replay] published " << groupName(id) << std::endl;
+            // Replay preserves explicit skipped groups and their original IDs.
+            std::string skipReason;
+            if (capture_completion::skipped(replay/groupName(id),&skipReason)) {
+                capture_completion::publishSkipped(folder,skipReason);
+                std::cout << "[Replay] skipped " << groupName(id) << std::endl;
+            } else {
+                // The replay writes complete files before publishing exactly the same
+                // manifest as rotary_scan; no original image or result is modified.
+                for (const auto& name:capture_completion::patternNames(frames))
+                    fs::copy_file(replay/groupName(id)/name,folder/name);
+                capture_completion::publish(folder,frames);
+                std::cout << "[Replay] published " << groupName(id) << std::endl;
+            }
             if (failAfter==id) return 23;
             if (id<groups) {
                 const auto next=std::chrono::steady_clock::now()+std::chrono::milliseconds(delay);
@@ -317,7 +324,8 @@ int wmain(int argc,wchar_t** argv) try {
         if (inside(images,replay) || inside(replay,images) || inside(output,replay) || inside(replay,output))
             throw std::runtime_error("Replay source must be separate from new input/output directories.");
         for (int id=1;id<=groups;++id)
-            if (capture_completion::snapshot(replay/groupName(id),frames).empty())
+            if (!capture_completion::skipped(replay/groupName(id)) &&
+                capture_completion::snapshot(replay/groupName(id),frames).empty())
                 throw std::runtime_error("Replay source has incomplete group "+groupName(id));
     }
     if (inside(images,output) || inside(output,images)) throw std::runtime_error("Image and result directories must be separate.");

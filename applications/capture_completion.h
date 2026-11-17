@@ -28,6 +28,39 @@ inline std::vector<std::string> patternNames(int frames = 18) {
 inline void beginCapture(const fs::path& folder) {
     fs::remove(folder / "capture.ready");
     fs::remove(folder / "capture.ready.tmp");
+    fs::remove(folder / "capture.skipped");
+    fs::remove(folder / "capture.skipped.tmp");
+}
+
+inline bool skipped(const fs::path& folder, std::string* reason = nullptr) {
+    const auto file = folder / "capture.skipped";
+    if (!fs::exists(file)) return false;
+    if (!fs::is_regular_file(file) || fs::file_size(file) > 4096 || fs::exists(folder / "capture.ready"))
+        throw std::runtime_error("Invalid/conflicting capture skip marker: " + folder.string());
+    std::ifstream input(file);
+    std::string header, detail;
+    std::getline(input, header);
+    std::getline(input, detail);
+    if (!header.empty() && header.back() == '\r') header.pop_back();
+    if (!detail.empty() && detail.back() == '\r') detail.pop_back();
+    if (!input || header != "structured_light_capture_skipped_v1" || detail.empty())
+        throw std::runtime_error("Invalid capture skip marker: " + file.string());
+    if (reason) *reason = detail;
+    return true;
+}
+
+inline void publishSkipped(const fs::path& folder, const std::string& reason) {
+    if (reason.empty() || reason.size() > 3000 || reason.find_first_of("\r\n") != std::string::npos)
+        throw std::runtime_error("Invalid capture skip reason.");
+    fs::create_directories(folder);
+    if (fs::exists(folder / "capture.ready"))
+        throw std::runtime_error("Cannot skip an already published capture.");
+    const auto temporary = folder / "capture.skipped.tmp";
+    std::ofstream output(temporary, std::ios::trunc);
+    output << "structured_light_capture_skipped_v1\n" << reason << '\n';
+    output.close();
+    if (!output) throw std::runtime_error("Cannot write capture skip marker.");
+    fs::rename(temporary, folder / "capture.skipped");
 }
 
 inline Snapshot snapshot(const fs::path& folder, int frames = 18) {
@@ -47,6 +80,8 @@ inline Snapshot snapshot(const fs::path& folder, int frames = 18) {
 }
 
 inline void publish(const fs::path& folder, int frames = 18) {
+    if (fs::exists(folder / "capture.skipped"))
+        throw std::runtime_error("Cannot publish a skipped capture; begin a new capture first.");
     const auto names = patternNames(frames);
     const auto sizes = snapshot(folder, frames);
     if (sizes.size() != names.size() * 2) throw std::runtime_error("Incomplete structured-light capture: " + folder.string());

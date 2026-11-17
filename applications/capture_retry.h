@@ -1,5 +1,7 @@
 #pragma once
 
+#include "capture_completion.h"
+
 #include <array>
 #include <cstdint>
 #include <filesystem>
@@ -11,7 +13,7 @@
 
 namespace capture_retry {
 namespace fs = std::filesystem;
-enum class Outcome { Success, Retry, Abort, Cancelled };
+enum class Outcome { Success, Retry, Exhausted, Abort, Cancelled };
 
 inline void validateImages(const fs::path& folder, const std::vector<std::string>& names) {
     unsigned width = 0, height = 0;
@@ -55,7 +57,7 @@ Outcome run(const fs::path& folder, const std::vector<std::string>& names,
     if (fs::is_symlink(fs::symlink_status(folder)))
         throw std::runtime_error("Capture group must not be a symlink.");
     fs::create_directories(folder);
-    for (const auto* name : {"capture.ready", "capture.ready.tmp"}) {
+    for (const auto* name : {"capture.ready", "capture.ready.tmp", "capture.skipped", "capture.skipped.tmp"}) {
         const auto file = folder / name;
         const auto status = fs::symlink_status(file);
         if (fs::exists(status) && !fs::is_regular_file(status))
@@ -98,6 +100,6 @@ Outcome run(const fs::path& folder, const std::vector<std::string>& names,
         if (index < maxAttempts)
             std::cerr << "[CaptureRetry] Keeping current pose; restarting complete pattern sequence.\n";
     }
-    return Outcome::Abort;
+    return Outcome::Exhausted;
 }
 } // namespace capture_retry

@@ -331,13 +331,19 @@ int replayProducer(const Options& o) {
         }
         const fs::path source = o.replay / groupName(id);
         const fs::path destination = o.images / groupName(id);
-        if (capture_completion::snapshot(source,o.frames()).empty())
-            throw std::runtime_error("Replay source has incomplete group " + groupName(id));
+        std::string skipReason;
         fs::create_directories(destination);
-        for (const auto& name : capture_completion::patternNames(o.frames()))
-            fs::copy_file(source / name, destination / name);
-        capture_completion::publish(destination,o.frames());
-        std::cout << "[Replay] published " << groupName(id) << std::endl;
+        if (capture_completion::skipped(source,&skipReason)) {
+            capture_completion::publishSkipped(destination,skipReason);
+            std::cout << "[Replay] skipped " << groupName(id) << std::endl;
+        } else {
+            if (capture_completion::snapshot(source,o.frames()).empty())
+                throw std::runtime_error("Replay source has incomplete group " + groupName(id));
+            for (const auto& name : capture_completion::patternNames(o.frames()))
+                fs::copy_file(source / name, destination / name);
+            capture_completion::publish(destination,o.frames());
+            std::cout << "[Replay] published " << groupName(id) << std::endl;
+        }
         if (o.replayFailAfter == id) return 23;
         if (id < o.groups) {
             const auto next=std::chrono::steady_clock::now()+std::chrono::milliseconds(o.replayDelayMs);
@@ -395,7 +401,8 @@ int main(int argc, char** argv) try {
         throw std::runtime_error("rotary_scan executable is missing.");
     if (!o.replay.empty()) {
         for (int id = 1; id <= o.groups; ++id)
-            if (capture_completion::snapshot(o.replay / groupName(id),o.frames()).empty())
+            if (!capture_completion::skipped(o.replay / groupName(id)) &&
+                capture_completion::snapshot(o.replay / groupName(id),o.frames()).empty())
                 throw std::runtime_error("Replay source has incomplete group " + groupName(id));
     }
     if (o.dryRun) {

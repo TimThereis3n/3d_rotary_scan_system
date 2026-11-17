@@ -60,5 +60,7 @@ if(BUILD_TESTING)
         add_test(NAME capture_pattern_plan COMMAND "${Python3_EXECUTABLE}"
             "${PROJECT_ROOT}/applications/PST16_CyclicGC/cpp/test_multiview_capture.py"
             "$<TARGET_FILE:rotary_scan>")
+        add_test(NAME online_skip_replay COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/test_skip_replay.py" "$<TARGET_FILE:online_scan>")
     endif()
 endif()

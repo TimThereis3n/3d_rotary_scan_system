@@ -2981,8 +2981,15 @@ int runFullScan(const ProgramOptions& options) {
     for (int id = 1; id <= options.expectedGroups; ++id) {
         recon::ScanGroup group; group.id = id;
         std::ostringstream name; name << "group_" << std::setw(3) << std::setfill('0') << id;
-        group.name = name.str(); groups.push_back(std::move(group));
+        group.name = name.str();
+        std::string skipReason;
+        if (capture_completion::skipped(options.inputRoot/group.name, &skipReason)) {
+            std::cout << "[Scan] " << group.name << ": Skipped; " << skipReason << std::endl;
+            continue;
+        }
+        groups.push_back(std::move(group));
     }
+    if (groups.empty()) throw std::runtime_error("No captured groups available for reconstruction/registration.");
     const auto schedule = loadCaptureSchedule(options.inputRoot);
     const bool scheduledPoses = schedule.size() >= static_cast<std::size_t>(options.expectedGroups);
     const double scheduledPanStepDeg = capturePanStepDeg(schedule);
@@ -3234,7 +3241,7 @@ int runPhaseA(const ProgramOptions& options) {
     for (const auto& entry : fs::directory_iterator(options.inputRoot)) {
         if (!entry.is_directory()) continue;
         const std::string name = entry.path().filename().string();
-        if (name.rfind("group_", 0) == 0) groups.push_back(entry.path());
+        if (name.rfind("group_", 0) == 0 && !capture_completion::skipped(entry.path())) groups.push_back(entry.path());
     }
     std::sort(groups.begin(), groups.end(), [](const fs::path& a, const fs::path& b) {
         return a.filename().string() < b.filename().string();
@@ -3466,8 +3473,11 @@ int runPipeline(const ProgramOptions& options) {
     };
     const auto report = [&](bool finalized, int exitCode, int fusionExit) {
         // Called before worker startup or after joining, so records are stable.
-        std::size_t succeeded = 0;
-        for (const auto& r : records) succeeded += r.state == "Reconstructed";
+        std::size_t succeeded = 0, skipped = 0;
+        for (const auto& r : records) {
+            succeeded += r.state == "Reconstructed";
+            skipped += r.state == "Skipped";
+        }
         std::ofstream csv(options.outputDirectory / "pipeline_status.csv");
         std::ofstream json(options.outputDirectory / "pipeline_run.json");
         if (!csv || !json) throw std::runtime_error("Cannot create pipeline reports.");
@@ -3520,6 +3530,8 @@ int runPipeline(const ProgramOptions& options) {
         }
         json << "]},"
             << "\n  \"expected\": " << records.size() << ", \"reconstructed\": " << succeeded
+            << ", \"skipped\": " << skipped
+            << ", \"captureComplete\": " << (succeeded == records.size() ? "true" : "false")
             << ", \"elapsedSeconds\": " << seconds() << ",\n  \"groups\": [";
         for (std::size_t i=0;i<records.size();++i) {
             const auto& r=records[i];
@@ -3716,7 +3728,7 @@ int runPipeline(const ProgramOptions& options) {
                             if (nextGroup >= records.size()) return registrationInputClosed;
                             const auto& candidate = records[nextGroup].state;
                             return candidate == "Reconstructed" || candidate == "Failed" ||
-                                candidate == "Cancelled" || candidate == "TimedOut" || registrationInputClosed;
+                                candidate == "Cancelled" || candidate == "TimedOut" || candidate == "Skipped" || registrationInputClosed;
                         })) continue;
                         recon::checkRegistrationCancellation(cancellationRequested);
                         closed = registrationInputClosed;
@@ -3728,7 +3740,7 @@ int runPipeline(const ProgramOptions& options) {
                         }
                         const auto& record = records[nextGroup];
                         if (record.state != "Reconstructed" && record.state != "Failed" &&
-                            record.state != "Cancelled" && record.state != "TimedOut") {
+                            record.state != "Cancelled" && record.state != "TimedOut" && record.state != "Skipped") {
                             if (closed) {
                                 state = record.state;
                                 reason = "Group did not reach a reconstruction terminal state";
@@ -3741,6 +3753,11 @@ int runPipeline(const ProgramOptions& options) {
                         localCloud = pipelineCloudDirectory /
                             (record.folder.filename().string() + "_postprocessed_local.ply");
                         ++nextGroup;
+                    }
+
+                    if (state == "Skipped") {
+                        std::cout << "[Incremental ICP] group_" << id << " skipped; " << reason << std::endl;
+                        continue; // Preserve original IDs/poses; do not create an empty failed scan group.
                     }
 
                     if (!initialized) {
@@ -3871,6 +3888,16 @@ int runPipeline(const ProgramOptions& options) {
             for (std::size_t i=0;i<records.size() && !workerFailed;++i) {
                 if (cancellationRequested()) break;
                 if (enqueued[i]) continue;
+                std::string skipReason;
+                if (capture_completion::skipped(records[i].folder, &skipReason)) {
+                    {
+                        std::lock_guard<std::mutex> lock(recordsMutex);
+                        transition(records[i],"Skipped",skipReason);
+                    }
+                    enqueued[i]=true; ++published;
+                    registrationReady.notify_all();
+                    continue;
+                }
                 const auto current=capture_completion::snapshot(records[i].folder, reconstructionFrames);
                 const bool ready=!current.empty() && (options.pipelineExisting ? current==previous[i] :
                     capture_completion::ready(records[i].folder,current, reconstructionFrames));
@@ -3920,7 +3947,7 @@ int runPipeline(const ProgramOptions& options) {
     worker.join(); // Every path joins before touching final reports or starting ICP.
     if (cancellationRequested() && producerFailure.empty())
         producerFailure="Online run cancelled";
-    std::size_t succeeded=0;
+    std::size_t succeeded=0, skipped=0;
     {
         std::lock_guard<std::mutex> lock(recordsMutex);
         for (auto& record:records) {
@@ -3930,6 +3957,7 @@ int runPipeline(const ProgramOptions& options) {
                 transition(record,workerFailed || !producerFailure.empty()?"Cancelled":"TimedOut",reason);
             }
             succeeded+=record.state=="Reconstructed";
+            skipped+=record.state=="Skipped";
         }
     }
 #if RECONSTRUCTION_HAS_PCL
@@ -3942,7 +3970,8 @@ int runPipeline(const ProgramOptions& options) {
         if (incrementalRegistrationWorker.joinable()) incrementalRegistrationWorker.join();
     }
 #endif
-    int result=workerFailed || !producerFailure.empty()?1:succeeded==records.size()?0:2;
+    int result=workerFailed || !producerFailure.empty()?1:
+        succeeded>0 && succeeded+skipped==records.size()?0:2;
     int fusionExit=-1;
     report(false,result,fusionExit);
     if (cancellationRequested()) { producerFailure="Online run cancelled"; result=1; }
@@ -3990,6 +4019,7 @@ int runPipeline(const ProgramOptions& options) {
     if (!workerFailure.empty()) std::cerr << "Pipeline worker failed: " << workerFailure << std::endl;
     if (!producerFailure.empty()) std::cerr << producerFailure << std::endl;
     std::cout << "[Pipeline] reconstructed " << succeeded << '/' << records.size()
+        << "; skipped=" << skipped
         << "; exit=" << result << "; report=" << fs::absolute(options.outputDirectory/"pipeline_run.json").string() << std::endl;
     return result;
 }

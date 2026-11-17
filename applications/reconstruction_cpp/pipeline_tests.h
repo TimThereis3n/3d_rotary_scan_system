@@ -70,6 +70,14 @@ inline int runPipelineSelfTests(const std::filesystem::path& outputRoot) {
     require(!capture_completion::ready(fixture, capture_completion::snapshot(fixture)), "Stale size manifest accepted.");
     capture_completion::beginCapture(fixture);
     require(!std::filesystem::exists(fixture / "capture.ready"), "Old marker survived beginCapture.");
+    capture_completion::publishSkipped(fixture, "Capture failed after 3 attempts");
+    std::string reason;
+    require(capture_completion::skipped(fixture, &reason) && !reason.empty(), "Explicit skipped capture was not recognized.");
+    rejected=false;
+    try { capture_completion::publish(fixture); } catch (const std::exception&) { rejected=true; }
+    require(rejected,"Skipped group was published for reconstruction.");
+    capture_completion::beginCapture(fixture);
+    require(!capture_completion::skipped(fixture),"New acquisition retained an old skip marker.");
     std::cout << "Pipeline tests passed: FIFO, drain, bounded backpressure, abort/wakeup, incomplete and stale manifests.\n";
     return 0;
 }

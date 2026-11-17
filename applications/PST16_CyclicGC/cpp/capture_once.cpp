@@ -178,7 +178,7 @@ void validateGroupPath(const fs::path& folder,const CaptureOptions& options) {
             throw std::runtime_error("Cannot overwrite a non-regular capture file: "+path.u8string());
     };
     for (const char* name : patternNames(options)) checkFile(name);
-    for (const char* name : {"capture_info.txt", "capture.ready", "capture.ready.tmp"}) checkFile(name);
+    for (const char* name : {"capture_info.txt", "capture.ready", "capture.ready.tmp", "capture.skipped", "capture.skipped.tmp"}) checkFile(name);
 }
 
 void validatePlan(const CaptureOptions& options) {
@@ -234,6 +234,7 @@ int capture(const CaptureOptions& options) {
     LoadPatternOrderTableEntryfromFlash();
     std::cout << "[Capture] Flash must contain the listed " << names.size() << " patterns in order.\n";
 
+    int capturedGroups=0, skippedGroups=0;
     for (int group=0;group<options.groupCount;++group) {
         if (cancelled(options)) return 130;
         const auto folder=groupPath(options,group);
@@ -258,7 +259,7 @@ int capture(const CaptureOptions& options) {
                 if (attempt == 3) {
                     session.camera.reset();
                     session.camera=std::make_unique<BaslerCamera>();
-                    if (!session.camera->init(params)) return capture_retry::Outcome::Abort;
+                    if (!session.camera->init(params)) return capture_retry::Outcome::Retry;
                 }
                 // 模式切换先完成，再armed相机，最后启动一轮投影。
                 PreparePatternProjection();
@@ -281,15 +282,22 @@ int capture(const CaptureOptions& options) {
             },
             [&](const fs::path& staging) { publishGroup(staging,options,align); });
         if (outcome==capture_retry::Outcome::Cancelled) return 130;
+        if (outcome==capture_retry::Outcome::Exhausted) {
+            capture_completion::publishSkipped(folder,"Capture failed after 3 attempts");
+            ++skippedGroups;
+            std::cout << "[GroupSkipped] " << group+1 << '/' << options.groupCount << ' ' << folder.u8string() << std::endl;
+            continue;
+        }
         if (outcome!=capture_retry::Outcome::Success)
             throw std::runtime_error("Incomplete group after recovery; completed groups retained: "+folder.u8string());
+        ++capturedGroups;
         if (align.dropped)
             std::cerr << "[AlignmentWarning] Possible leading dark frame; inspect Black/White and PS4. No frame was dropped.\n";
         std::cout << "[GroupCompleted] " << group+1 << '/' << options.groupCount << ' ' << folder.u8string() << std::endl;
     }
     if (cancelled(options)) return 130;
-    std::cout << "[Done] All groups completed.\n";
-    return 0;
+    std::cout << "[Done] captured=" << capturedGroups << ", skipped=" << skippedGroups << '\n';
+    return capturedGroups ? 0 : 1;
 }
 
 int integer(const std::string& text) {

@@ -99,7 +99,7 @@ int main() try {
     attempts=0;
     auto failed=capture_retry::run(root/"stale",names,[](){return false;},
         [&](const fs::path& folder,int){++attempts; image(folder/names[0]);return capture_retry::Outcome::Retry;},publish);
-    check(failed==capture_retry::Outcome::Abort && attempts==3 && !fs::exists(root/"stale/capture.ready"),"bounded retries; no stale mixing");
+    check(failed==capture_retry::Outcome::Exhausted && attempts==3 && !fs::exists(root/"stale/capture.ready"),"bounded retries; no stale mixing");
     check(fs::exists(root/"stale/.capture_attempt_1/White.bmp"),"preexisting attempt preserved");
 
     bool stop=false; attempts=0;
@@ -128,6 +128,19 @@ int main() try {
             return capture_retry::Outcome::Success;
         },publish);
     check(recovered==capture_retry::Outcome::Success && attempts==2,"14/16 reception recovers as a complete new 16-frame burst");
+
+    // Exhaustion is skippable; storage errors and cancellation remain distinct.
+    capture_completion::publishSkipped(root/"stale","Capture failed after 3 attempts");
+    std::string skipReason;
+    check(capture_completion::skipped(root/"stale",&skipReason) && !skipReason.empty(),"skip marker published atomically");
+    check(!fs::exists(root/"stale/capture.ready"),"skipped group cannot be reconstructed");
+    capture_completion::beginCapture(root/"stale");
+    check(!capture_completion::skipped(root/"stale"),"new acquisition clears stale skip marker");
+    fs::create_directory(root/"conflict");
+    capture_completion::publishSkipped(root/"conflict","failed");publish(root/"conflict");
+    rejected=false;
+    try {capture_completion::skipped(root/"conflict");}catch(const std::exception&){rejected=true;}
+    check(rejected,"ready/skip conflict rejected");
 
     // Recursive cleanup is limited to this freshly created, resolved test root.
     const auto resolved=fs::canonical(root);
