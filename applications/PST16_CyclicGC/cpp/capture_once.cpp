@@ -2,6 +2,7 @@
 #define NOMINMAX
 #endif
 #include <camera.h>
+#include "../../capture_retry.h"
 #include <cypress_i2c.h>
 #include <dlp_control.h>
 
@@ -222,6 +223,7 @@ int capture(const CaptureOptions& options) {
     params.exposureTimeUs=options.exposureUs; params.gain=options.gain;
     params.width=options.width; params.height=options.height;
     params.triggerSource=options.triggerSource; params.imagesPerBatch=static_cast<int>(names.size());
+    params.cancelRequested=[&options]() { return cancelled(options); };
     params.startIndex=0; params.skipFrames=kSkipFrames;
     params.autoAlignPattern=kAutoAlignPattern; params.autoAlignDarkThreshold=kDarkThreshold;
     params.imageNameFn=[names](int index) { return std::string(names.at(static_cast<std::size_t>(index))); };
@@ -246,27 +248,41 @@ int capture(const CaptureOptions& options) {
         fs::create_directory(folder);
         std::cout << "[GroupStarted] " << group+1 << '/' << options.groupCount << ' ' << folder.u8string() << std::endl;
 
-        // 模式切换先完成，再armed相机，最后启动一轮投影。
-        PreparePatternProjection();
-        if (group==0) PrintLedCurrentComparison(ledBefore,ReadLedCurrent("After PreparePatternProjection"));
-        if (cancelled(options)) return 130;
-        EnableTriggerOut2();
-        if (!session.camera->enableTriggerMode(options.triggerSource))
-            throw std::runtime_error("Cannot enable camera trigger mode.");
+        std::vector<std::string> files;
+        for (const auto* name : names) files.emplace_back(name);
         PatternAlignInfo align;
-        bool captured=false;
-        {
-            CaptureDirectory directory(folder);
-            // 覆盖前撤销旧完成标记，整组验证成功后再发布。
-            fs::remove(folder/"capture.ready");
-            StartPatternSequence();
-            captured=session.camera->captureBatch(".",static_cast<int>(names.size()),&align);
-        }
-        session.camera->stopTriggerMode();
-        DisableTriggerOut2();
-        StopProjection();
-        if (!captured) throw std::runtime_error("Incomplete group; recapture before use: "+folder.u8string());
-        publishGroup(folder,options,align);
+        const auto outcome = capture_retry::run(folder, files,
+            [&]() { return cancelled(options); },
+            [&](const fs::path& staging, int attempt) {
+                if (attempt > 1 && !ResetPatternSequence()) return capture_retry::Outcome::Retry;
+                if (attempt == 3) {
+                    session.camera.reset();
+                    session.camera=std::make_unique<BaslerCamera>();
+                    if (!session.camera->init(params)) return capture_retry::Outcome::Abort;
+                }
+                // 模式切换先完成，再armed相机，最后启动一轮投影。
+                PreparePatternProjection();
+                if (group==0 && attempt==1)
+                    PrintLedCurrentComparison(ledBefore,ReadLedCurrent("After PreparePatternProjection"));
+                if (cancelled(options)) return capture_retry::Outcome::Cancelled;
+                bool captured=false;
+                if (EnableTriggerOut2() && session.camera->enableTriggerMode(options.triggerSource)) {
+                    CaptureDirectory directory(staging);
+                    if (StartPatternSequence())
+                        captured=session.camera->captureBatch(".",names.size(),&align);
+                }
+                session.camera->stopTriggerMode();
+                DisableTriggerOut2();
+                StopProjection();
+                if (cancelled(options)) return capture_retry::Outcome::Cancelled;
+                if (captured) return capture_retry::Outcome::Success;
+                return session.camera->lastCaptureReport().retryable ?
+                    capture_retry::Outcome::Retry : capture_retry::Outcome::Abort;
+            },
+            [&](const fs::path& staging) { publishGroup(staging,options,align); });
+        if (outcome==capture_retry::Outcome::Cancelled) return 130;
+        if (outcome!=capture_retry::Outcome::Success)
+            throw std::runtime_error("Incomplete group after recovery; completed groups retained: "+folder.u8string());
         if (align.dropped)
             std::cerr << "[AlignmentWarning] Possible leading dark frame; inspect Black/White and PS4. No frame was dropped.\n";
         std::cout << "[GroupCompleted] " << group+1 << '/' << options.groupCount << ' ' << folder.u8string() << std::endl;

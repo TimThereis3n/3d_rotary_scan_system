@@ -49,3 +49,16 @@ target_link_libraries(rotary_scan dlp_core camera_core platform_core)
 include(${PROJECT_ROOT}/cmake/RuntimeDeps.cmake)
 copy_camera_runtime_deps(rotary_scan)
 copy_dlp_runtime_deps(rotary_scan)
+
+include(CTest)
+if(BUILD_TESTING)
+    add_executable(capture_recovery_test "${PROJECT_ROOT}/applications/capture_recovery_test.cpp")
+    target_compile_features(capture_recovery_test PRIVATE cxx_std_17)
+    add_test(NAME capture_recovery COMMAND capture_recovery_test)
+    find_package(Python3 QUIET COMPONENTS Interpreter)
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME capture_pattern_plan COMMAND "${Python3_EXECUTABLE}"
+            "${PROJECT_ROOT}/applications/PST16_CyclicGC/cpp/test_multiview_capture.py"
+            "$<TARGET_FILE:rotary_scan>")
+    endif()
+endif()

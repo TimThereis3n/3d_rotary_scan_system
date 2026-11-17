@@ -10,6 +10,8 @@
 #include <chrono>
 #include <thread>
 #include <vector>
+#include <fstream>
+#include <algorithm>
 
 #ifndef IMAGE_SAVED_PATH
     #define IMAGE_SAVED_PATH "./"
@@ -132,7 +134,7 @@ bool BaslerCamera::init(const CameraParams& params)
             return false;
         }
 
-        m_camera->MaxNumBuffer = 10;
+        m_camera->MaxNumBuffer = std::max<size_t>(20, std::min<size_t>(64, m_params.imagesPerBatch + 4));
         std::cout << "[Camera] Initialization complete." << std::endl;
         return true;
 
@@ -402,6 +404,26 @@ bool BaslerCamera::enableTriggerMode(TriggerSource source)
         // 开始抓取
         m_camera->StartGrabbing(Pylon::GrabStrategy_OneByOne, Pylon::GrabLoop_ProvidedByUser);
         m_isGrabbing = true;
+        m_isTriggerReady = false;
+        gCamTriggerReady.store(false);
+        // Query real trigger readiness when supported; no fixed sleep on success.
+        if (m_camera->CanWaitForFrameTriggerReady()) {
+            const auto started = std::chrono::steady_clock::now();
+            while (!m_camera->WaitForFrameTriggerReady(100, Pylon::TimeoutHandling_Return)) {
+                if ((m_params.cancelRequested && m_params.cancelRequested()) ||
+                    std::chrono::duration_cast<std::chrono::milliseconds>(
+                        std::chrono::steady_clock::now()-started).count() >= m_params.captureTimeouts.firstFrameTimeoutMs) {
+                    stopTriggerMode();
+                    return false;
+                }
+            }
+        } else {
+            std::cout << "[Trigger Mode] Hardware readiness query unavailable on this camera.\n";
+        }
+        if (m_params.cancelRequested && m_params.cancelRequested()) {
+            stopTriggerMode();
+            return false;
+        }
         m_isTriggerReady = true;
         gCamTriggerReady.store(true);
 
@@ -471,166 +493,129 @@ void BaslerCamera::stopTriggerMode()
 // 批量抓图（用于触发模式）
 //=============================================================================
 bool BaslerCamera::captureBatch(const std::string& folderPath, size_t imageCount,
-                                PatternAlignInfo* alignInfo)
+                               PatternAlignInfo* alignInfo)
 {
-    PatternAlignInfo align;   // 本次对齐检测结果，函数返回前回填给 alignInfo
+    PatternAlignInfo align;
     align.threshold = m_params.autoAlignDarkThreshold;
-
+    m_captureReport = capture_sequence::Report();
+    const auto cancel = [&]() { return m_params.cancelRequested && m_params.cancelRequested(); };
+    const auto now = []() {
+        return std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count();
+    };
     if (!m_camera || !m_camera->IsOpen()) {
-        std::cerr << "[Camera] Camera not initialized!" << std::endl;
+        m_captureReport.error = "Camera not initialized";
         return false;
     }
-
-    if (imageCount == 0) {
-        imageCount = m_params.imagesPerBatch;
-    }
-
-    std::string savePath = folderPath;
-    if (savePath.empty()) {
-        savePath = IMAGE_SAVED_PATH;
-    }
-
-    std::cout << "\n========================================" << std::endl;
-    std::cout << "[Camera] Starting batch capture" << std::endl;
-    std::cout << "[Camera] Target: " << imageCount << " images" << std::endl;
-    std::cout << "[Camera] Save path: " << savePath << std::endl;
-    std::cout << "========================================" << std::endl;
-
+    if (!imageCount) imageCount = m_params.imagesPerBatch;
+    const std::string savePath = folderPath.empty() ? IMAGE_SAVED_PATH : folderPath;
+    bool captured = false;
+    bool saving = false;
     try {
-        // 如果不在抓取状态，开始抓取
         if (!m_isGrabbing) {
             m_camera->StartGrabbing(Pylon::GrabStrategy_OneByOne, Pylon::GrabLoop_ProvidedByUser);
             m_isGrabbing = true;
-            m_isTriggerReady = true;
-            gCamTriggerReady.store(true);
-            std::cout << "[Camera] Ready for external trigger." << std::endl;
         }
-
-        size_t saved = 0;
-        pylon_compat::GrabResultPtr grabResult;
-
-        // 读取下一帧并转成 cv::Mat（自动跳过失败帧）。
-        // 关键：连续无帧超时达到 noFrameTimeoutMs 后返回 false，
-        // 避免"投影已结束、相机仍在等触发"时无限阻塞（原实现会一直卡住）。
-        const int noFrameTimeoutMs = 8000;
-        auto lastFrameTime = std::chrono::steady_clock::now();
-        auto retrieve = [&](cv::Mat& out) -> bool {
-            while (m_isGrabbing) {
-                bool got = m_camera->RetrieveResult(5000, grabResult,
-                                                    Pylon::TimeoutHandling_Return);
-                if (!got) {
-                    auto idleMs = std::chrono::duration_cast<std::chrono::milliseconds>(
-                                      std::chrono::steady_clock::now() - lastFrameTime).count();
-                    if (idleMs > noFrameTimeoutMs) {
-                        std::cerr << "  [Timeout] no frame for " << idleMs
-                                  << " ms, stop waiting for trigger." << std::endl;
-                        return false;
-                    }
-                    continue;
-                }
-                if (!grabResult->GrabSucceeded()) {
-                    std::cerr << "  [Error] Grab failed: "
-                              << grabResult->GetErrorDescription() << std::endl;
-                    continue;
-                }
-                if (frameToMat(grabResult, out)) {
-                    lastFrameTime = std::chrono::steady_clock::now();
-                    return true;
-                }
+        std::vector<cv::Mat> frames;
+        cv::Size actualSize;
+        auto receive = [&](int waitMs, cv::Mat& out, capture_sequence::FrameInfo& info,
+                           std::string& error) {
+            if (!m_isGrabbing) {
+                error = "Grabbing stopped";
+                return capture_sequence::ReadStatus::Failed;
             }
-            return false;
+            pylon_compat::GrabResultPtr result;
+            if (!m_camera->RetrieveResult(waitMs, result, Pylon::TimeoutHandling_Return))
+                return capture_sequence::ReadStatus::NoFrame;
+            if (!result->GrabSucceeded()) {
+                error = std::string("Grab failed: ") + result->GetErrorDescription().c_str();
+                return capture_sequence::ReadStatus::Failed;
+            }
+            info.blockId = result->GetBlockID();
+            info.timestamp = result->GetTimeStamp();
+            if (result->GetNumberOfSkippedImages() != 0 || !frameToMat(result, out)) {
+                error = "Skipped frame or image conversion failed";
+                return capture_sequence::ReadStatus::Failed;
+            }
+            if (out.empty() || out.type() != CV_8UC1 ||
+                (actualSize.area() && out.size() != actualSize)) {
+                error = "Invalid frame dimensions or pixel format";
+                return capture_sequence::ReadStatus::Failed;
+            }
+            actualSize = out.size();
+            return capture_sequence::ReadStatus::Frame;
         };
-
-        // ---- 前导帧检测（仅记录/告警，不影响保存张数）----
-        // 重要：这里不再"按亮度自动丢弃"帧。
-        // 因为图案 1（全白）与过渡黑帧在曝光/电流波动下亮度判定并不可靠，
-        // 一旦误判就会多丢一帧，导致只剩 16 张、最后一张一直等触发。
-        // 错位的根因已在 DLP 侧消除：把 Splash -> 内部图案 的模式切换
-        // 提前到相机 armed 之前（PreparePatternProjection），使 splash 的
-        // VSYNC 不会在相机 armed 后产生多余触发。
-        // 此处只对开头两帧做亮度观测，作为"是否发生错位"的告警提示。
-        std::vector<cv::Mat> pending;   // 已读入、待按顺序保存的帧
-        if (m_params.skipFrames > 0) {
-            // 仅当用户显式要求时才手动丢弃开头帧
-            align.mode = 1;
-            align.dropped = true;
-            align.droppedFrames = m_params.skipFrames;
-            align.note = "manual skip";
-            std::cout << "[Camera] Manual skip first " << m_params.skipFrames
-                      << " frame(s)." << std::endl;
-            for (int i = 0; i < m_params.skipFrames; ++i) {
-                cv::Mat tmp;
-                if (!retrieve(tmp)) break;
-            }
-        } else if (m_params.autoAlignPattern) {
-            align.mode = 2;
-            cv::Mat f1, f2;
-            if (retrieve(f1)) pending.push_back(f1);
-            if (retrieve(f2)) pending.push_back(f2);
-            if (pending.size() >= 2) {
-                const double m1 = cv::mean(pending[0])[0];
-                const double m2 = cv::mean(pending[1])[0];
-                align.meanFirst = m1;
-                align.meanSecond = m2;
-                if (m2 < m_params.autoAlignDarkThreshold) {
-                    // 仅告警：开头可能多了一帧过渡黑帧（内容会整体滞后一帧）
-                    align.dropped = true;     // 表示"检测到疑似过渡帧"
-                    align.droppedFrames = 0;  // 但本轮不做任何丢弃
-                    align.note = "WARN leading frame looks dark (possible misalignment)";
-                    std::cerr << "[Camera] WARNING: leading frame looks dark "
-                              << "(m1=" << m1 << ", m2=" << m2
-                              << "), pattern may be shifted. "
-                              << "Frames are still saved in order (no drop)."
-                              << std::endl;
-                } else {
-                    align.dropped = false;
-                    align.note = "aligned";
-                    std::cout << "[Camera] Pattern aligned (m1=" << m1
-                              << ", m2=" << m2 << ")." << std::endl;
+        // Receive the entire burst into owned Mats before any image encoding/I/O.
+        const auto captureStarted = now();
+        captured = capture_sequence::collect(imageCount,
+            static_cast<size_t>((std::max)(0, m_params.skipFrames)), m_params.captureTimeouts,
+            receive, cancel, now, frames, m_captureReport);
+        m_captureReport.acquisitionMs = static_cast<double>(now()-captureStarted);
+        if (captured) {
+            // 前导帧检测仅记录/告警，不按亮度自动丢弃帧，避免图案整体错位。
+            align.mode = m_params.skipFrames > 0 ? 1 : m_params.autoAlignPattern ? 2 : 0;
+            align.droppedFrames = (std::max)(0, m_params.skipFrames);
+            align.dropped = align.droppedFrames > 0;
+            if (m_params.autoAlignPattern && frames.size() >= 2) {
+                align.meanFirst = cv::mean(frames[0])[0];
+                align.meanSecond = cv::mean(frames[1])[0];
+                if (align.meanSecond < align.threshold) {
+                    align.dropped = true;
+                    align.note = "WARN leading frame looks dark (possible misalignment); no automatic drop";
                 }
-            } else {
-                align.note = "insufficient leading frames";
             }
-        }
-
-        // ---- 按顺序保存全部帧（保证张数完整）----
-        size_t pi = 0;
-        while (m_isGrabbing && saved < imageCount) {
-            cv::Mat frame;
-            if (pi < pending.size()) {
-                frame = pending[pi++];
-            } else if (!retrieve(frame)) {
-                break;
+            saving = true;
+            const auto saveStarted = now();
+            for (size_t index = 0; index < frames.size(); ++index) {
+                if (cancel()) {
+                    m_captureReport.cancelled = true;
+                    m_captureReport.error = "cancelled";
+                    captured = false;
+                    break;
+                }
+                const auto file = makeFileName(savePath, m_params.startIndex + static_cast<int>(index));
+                if (!cv::imwrite(file, frames[index])) {
+                    m_captureReport.retryable = false;
+                    m_captureReport.error = "Image save failed: " + file;
+                    captured = false;
+                    break;
+                }
+                ++m_captureReport.saved;
             }
-
-            // 显式转换：saved 为 size_t，而索引参数为 int（此处 saved 远小于 INT_MAX）
-            std::string filePath = makeFileName(savePath,
-                                                m_params.startIndex + static_cast<int>(saved));
-            if (cv::imwrite(filePath, frame)) {
-                saved++;
-                std::cout << "  [" << saved << "/" << imageCount
-                          << "] Saved: " << filePath << std::endl;
-            }
+            m_captureReport.saveMs = static_cast<double>(now()-saveStarted);
         }
-
-        // 注意：不在这里停止抓取，让外部控制停止
-
-        std::cout << "========================================" << std::endl;
-        std::cout << "[Camera] Batch complete. Saved " << saved << " images." << std::endl;
-        if (saved < imageCount) {
-            std::cerr << "[Camera] WARNING: expected " << imageCount
-                      << " but only saved " << saved << " images." << std::endl;
-        }
-        std::cout << "========================================" << std::endl;
-
-        if (alignInfo) *alignInfo = align;
-        return saved == imageCount;
-
-    } catch (const Pylon::GenericException& e) {
-        std::cerr << "[Camera] Capture exception: " << e.GetDescription() << std::endl;
-        if (alignInfo) *alignInfo = align;
-        return false;
+    } catch (const Pylon::GenericException& error) {
+        // GenICam exceptions do not derive from std::exception.
+        m_captureReport.error = error.GetDescription();
+        m_captureReport.retryable = !saving;
+        captured = false;
+    } catch (const std::exception& error) {
+        m_captureReport.error = error.what();
+        m_captureReport.retryable = !saving;
+        captured = false;
     }
+    // 注意：不在这里停止抓取，让外部控制停止并决定是否原位重拍。
+    if (alignInfo) *alignInfo = align;
+    // Small diagnostic file, written only after burst reception has finished.
+    const auto separator = savePath.empty() || savePath.back() == '/' || savePath.back() == '\\' ? "" : "/";
+    std::ofstream report(savePath + separator + "capture_diagnostics.csv");
+    report << "frame,block_id,camera_timestamp\n";
+    for (size_t i = 0; i < m_captureReport.frames.size(); ++i)
+        report << i+1 << ',' << m_captureReport.frames[i].blockId << ',' << m_captureReport.frames[i].timestamp << '\n';
+    report << "received," << m_captureReport.received << "\nsaved," << m_captureReport.saved
+           << "\nacquisition_ms," << m_captureReport.acquisitionMs << "\nsave_ms," << m_captureReport.saveMs
+           << "\nerror," << m_captureReport.error << '\n';
+    report.close();
+    if (!report) {
+        captured = false;
+        m_captureReport.retryable = false;
+        m_captureReport.error = "Cannot save capture diagnostics";
+    }
+    std::cout << "[Camera] Batch " << (captured ? "complete" : "failed")
+              << ": received=" << m_captureReport.received << ", saved=" << m_captureReport.saved
+              << '/' << imageCount << ", capture_ms=" << m_captureReport.acquisitionMs
+              << ", save_ms=" << m_captureReport.saveMs << ", reason=" << m_captureReport.error << std::endl;
+    return captured;
 }
 
 //=============================================================================

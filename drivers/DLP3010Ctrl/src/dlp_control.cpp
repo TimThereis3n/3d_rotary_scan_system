@@ -442,13 +442,26 @@ void PreparePatternProjection(void)
     printf("[PreparePatternProjection] Ready. Sequence NOT started yet.\n");
 }
 
-void StartPatternSequence(void)
+bool StartPatternSequence(void)
 {
     printf("[StartPatternSequence] Starting pattern sequence (Run Once)...\n");
 
-    DLPC34XX_WriteInternalPatternControl(DLPC34XX_PC_START, 0x00);
+    const auto status = DLPC34XX_WriteInternalPatternControl(DLPC34XX_PC_START, 0x00);
+    if (status != SUCCESS) {
+        printf("[StartPatternSequence] Failed, status=%u\n", (unsigned)status);
+        return false;
+    }
 
     printf("[StartPatternSequence] Started. Will auto-stop after one cycle.\n");
+    return true;
+}
+
+bool ResetPatternSequence(void)
+{
+    if (DLPC34XX_WriteInternalPatternControl(DLPC34XX_PC_STOP, 0) != SUCCESS)
+        return false;
+    DLPC34XX_PatternOrderTableEntry_s entry = {};
+    return DLPC34XX_WritePatternOrderTableEntry(DLPC34XX_WC_RELOAD_FROM_FLASH, &entry) == SUCCESS;
 }
 
 void PlayOnce(void)
@@ -481,16 +494,21 @@ void PlayContinually(void)
  * 触发同步
  *=============================================================================*/
 
-void EnableTriggerOut2(void)
+bool EnableTriggerOut2(void)
 {
     printf("[EnableTriggerOut2] Enabling Trigger Out 2...\n");
-    DLPC34XX_WriteTriggerOutConfiguration(
+    const auto status = DLPC34XX_WriteTriggerOutConfiguration(
         DLPC34XX_TT_TRIGGER2,
         DLPC34XX_TE_ENABLE,
         DLPC34XX_TI_NOT_INVERTED,
         0
     );
+    if (status != SUCCESS) {
+        printf("[EnableTriggerOut2] Failed, status=%u\n", (unsigned)status);
+        return false;
+    }
     printf("[EnableTriggerOut2] Enabled.\n");
+    return true;
 }
 
 void DisableTriggerOut2(void)

@@ -10,6 +10,7 @@
 #include <functional>
 #include <opencv2/opencv.hpp>
 #include "pylon_camera_compat.h"
+#include "capture_sequence.h"
 
 #ifndef IMAGE_SAVED_PATH
     #define IMAGE_SAVED_PATH "./"
@@ -54,15 +55,16 @@ struct CameraParams
     ImageNameFn imageNameFn;
     // 手动强制丢弃批采集开头的前 N 帧（>0 时优先生效，用于人为调试）。
     int skipFrames = 0;
-    // 首帧自适应对齐（推荐开启）。
-    // DLP 图案序列启动瞬间（Splash -> Internal Pattern 切换 / PC_START）是否
-    // 多产生一个过渡触发帧是概率性的时序竞态，因此不能用"固定丢 1 帧"，否则
-    // 正常的那批会误丢一张真实图案。由于图案 0 固定为全黑、图案 1 固定为全白，
-    // 这里用"前两帧是否都为暗"来判定：若两帧都暗，则开头多了一帧过渡黑帧，丢弃之。
+    // 首帧对齐观测（推荐开启）：仅记录前两帧亮度并告警，不自动丢帧。
+    // Splash -> Internal Pattern 必须在相机 armed 前完成；不能按亮度猜测后
+    // 固定丢 1 帧，否则正常批次会误丢真实图案，导致文件名和图案整体错位。
     bool autoAlignPattern = true;
     // 判定"暗帧"的平均亮度阈值(0~255)，用于区分全黑/全白图案。
     double autoAlignDarkThreshold = 40.0;
     std::string savePath = "";
+    // A short polling wait keeps cancellation responsive without slowing triggers.
+    std::function<bool()> cancelRequested;
+    capture_sequence::Options captureTimeouts;
 };
 
 //=============================================================================
@@ -71,7 +73,7 @@ struct CameraParams
 struct PatternAlignInfo
 {
     int    mode = 0;            // 0=未启用, 1=手动 skipFrames, 2=自适应
-    bool   dropped = false;     // 是否丢弃了开头的过渡黑帧
+    bool   dropped = false;     // 手动丢帧或疑似首帧错位；实际丢帧数量见 droppedFrames
     int    droppedFrames = 0;   // 实际丢弃的帧数
     double meanFirst = -1.0;    // 第 1 帧平均亮度（0~255，-1 表示未测）
     double meanSecond = -1.0;   // 第 2 帧平均亮度（-1 表示未测）
@@ -102,6 +104,7 @@ public:
     void stop();
     bool isGrabbing() const;
     bool isTriggerReady() const;
+    const capture_sequence::Report& lastCaptureReport() const { return m_captureReport; }
 
     // 生成保存路径：优先用 CameraParams::imageNameFn（应用层自定义语义名），
     // 回调未设置或返回空串时回退到驱动层默认命名。
@@ -122,6 +125,7 @@ private:
     std::atomic_bool m_isGrabbing;
     std::atomic_bool m_isTriggerReady;
     int m_savedCount;
+    capture_sequence::Report m_captureReport;
 };
 
 extern std::atomic_bool gCamTriggerReady;

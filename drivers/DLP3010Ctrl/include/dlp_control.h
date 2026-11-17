@@ -62,7 +62,10 @@ uint16_t LedCurrentMilliAmpsToIdac(float milliAmps);
 /**
  * @brief 启动图案序列一轮（需先 PreparePatternProjection）。
  */
-void StartPatternSequence(void);
+bool StartPatternSequence(void);
+
+/** Stop and reload the pattern table before retrying a failed burst. */
+bool ResetPatternSequence(void);
 
 /**
  * @brief 播放图案序列一轮，投完自动停止。
@@ -77,7 +80,7 @@ void PlayContinually(void);
 /**
  * @brief 使能 Trigger Out 2（用于相机曝光同步）。
  */
-void EnableTriggerOut2(void);
+bool EnableTriggerOut2(void);
 
 /**
  * @brief 禁用 Trigger Out 2。

@@ -1,5 +1,6 @@
 #include <camera.h>
 #include "../capture_completion.h"
+#include "../capture_retry.h"
 #include <dlp_control.h>
 #include <cypress_i2c.h>
 #include <platform.h>
@@ -778,9 +779,13 @@ int main(int argc, char* argv[]) try
 
     std::unique_ptr<BaslerCamera> camera;
     bool cameraReady = false;
+    CameraParams cameraParams;
+    const auto cancelled = [&]() {
+        return !config.cancelFile.empty() && std::filesystem::exists(config.cancelFile);
+    };
+    cameraParams.cancelRequested = cancelled;
     if (!config.demo) {
         camera = std::make_unique<BaslerCamera>();
-        CameraParams cameraParams;
         cameraParams.exposureTimeUs = config.exposureUs;
         cameraParams.gain = kGain;
         cameraParams.width = kCaptureWidth;
@@ -854,22 +859,49 @@ int main(int argc, char* argv[]) try
             StopProjection();
             captured = true;
         } else if (config.mode == CaptureMode::Trigger) {
-            EnableTriggerOut2();
-            if (!camera->enableTriggerMode(config.triggerSource)) {
-                std::cerr << "[Group " << group << "] failed to enable Line3 trigger.\n";
-                DisableTriggerOut2();
-            } else {
-                StartPatternSequence();
-                PatternAlignInfo align;
-                captured = camera->captureBatch(folder,
-                                                static_cast<size_t>(config.framesPerGroup),
-                                                &align);
-                std::cout << "[Group " << group << "] alignment: "
-                          << (align.dropped ? "possible-misalignment" : "aligned")
-                          << ", first=" << align.meanFirst
-                          << ", second=" << align.meanSecond << std::endl;
+            try {
+                const auto outcome = capture_retry::run(folder, selectedPatternNames(config), cancelled,
+                    [&](const std::filesystem::path& staging, int attempt) {
+                        if (attempt > 1) {
+                            if (!ResetPatternSequence()) return capture_retry::Outcome::Retry;
+                            if (attempt == 3) {
+                                camera.reset();
+                                camera=std::make_unique<BaslerCamera>();
+                                if (!camera->init(cameraParams)) return capture_retry::Outcome::Abort;
+                                PreparePatternProjection();
+                            }
+                        }
+                        bool complete=false;
+                        if (EnableTriggerOut2() && camera->enableTriggerMode(config.triggerSource)) {
+                            PatternAlignInfo align;
+                            if (StartPatternSequence())
+                                complete=camera->captureBatch(staging.string(),
+                                    static_cast<size_t>(config.framesPerGroup), &align);
+                            std::cout << "[Group " << group << "] alignment: "
+                                      << (align.dropped ? "possible-misalignment" : "aligned")
+                                      << ", first=" << align.meanFirst << ", second=" << align.meanSecond << std::endl;
+                        }
+                        camera->stopTriggerMode();
+                        DisableTriggerOut2();
+                        if (cancelled()) return capture_retry::Outcome::Cancelled;
+                        if (complete) return capture_retry::Outcome::Success;
+                        return camera->lastCaptureReport().retryable ?
+                            capture_retry::Outcome::Retry : capture_retry::Outcome::Abort;
+                    },
+                    [&](const std::filesystem::path& staging) {
+                        if (config.patternSet=="legacy18") capture_completion::publish(staging);
+                        else publishT16Group(staging,config);
+                    });
+                captured = outcome == capture_retry::Outcome::Success;
+                if (outcome == capture_retry::Outcome::Cancelled) stopRequested = true;
+                if (captured) std::cout << "[Group " << group << "] published capture.ready\n";
+            } catch (const std::exception& error) {
+                std::cerr << "[Group " << group << "] capture recovery failed: " << error.what() << '\n';
                 camera->stopTriggerMode();
                 DisableTriggerOut2();
+                captured = false;
+                if (cancelled()) stopRequested = true;
+                // Continue through the common cleanup, including releaseDlp().
             }
         } else {
             if (dlpReady) {
@@ -888,17 +920,6 @@ int main(int argc, char* argv[]) try
                << '\n' << std::flush;
         if (!captured || !runLog) {
             std::cerr << "[Group " << group << "] image capture failed.\n";
-            allGroupsSucceeded = false;
-            break;
-        }
-        try {
-            if (!config.demo && config.mode == CaptureMode::Trigger) {
-                if (config.patternSet=="legacy18") capture_completion::publish(folder);
-                else publishT16Group(folder,config);
-                std::cout << "[Group " << group << "] published capture.ready\n";
-            }
-        } catch (const std::exception& error) {
-            std::cerr << "[Group " << group << "] completion marker failed: " << error.what() << '\n';
             allGroupsSucceeded = false;
             break;
         }
