@@ -1,6 +1,6 @@
 # 结构光三维重建与旋转扫描系统
 
-本仓库包含结构光图像采集、相位到深度标定、点云重建、旋转台多视角配准和 Qt 桌面 GUI，支持 Windows x64 与 Jetson Linux aarch64；MATLAB 脚本用于标定、单组重建和算法对照。
+本仓库包含结构光图像采集、相位到深度标定、点云重建、旋转台多视角配准和 Qt 桌面 GUI，支持 Windows x64 与 Jetson Linux aarch64。当前主线采集与重建均由 C++ 实现；MATLAB 脚本是最初的算法验证与标定跳板，现仅作算法参考和性能对照，不作为生产流程。
 
 ## 两个平台入口，共享核心源码
 
@@ -24,7 +24,7 @@
 | [C++ 重建](applications/reconstruction_cpp/README.md) | 深度生成、点云处理、旋转配准与融合 |
 | [重建 GUI](applications/reconstruction_gui/README.md) | Qt 硬件控制、参数设置、任务状态和点云预览 |
 | [手机扫描伴侣](applications/mobile_companion/README.md) | Android 点云/网格查看、离线模型库和独立 HTTPS 结果发布服务 |
-| [MATLAB 重建](applications/reconstruction_matlab/README.md) | 标定、解相位、重建和 ICP 对照 |
+| [MATLAB 重建](applications/reconstruction_matlab/README.md) | 标定、解相位、重建和 ICP 的参考实现与性能对照（非主线） |
 | [采集数据目录](applications/image_saved/README.md) | 本地标定图和扫描数据布局 |
 | [驱动目录导航](drivers/README.md) | 相机、投影仪和平台控制模块 |
 | [CMake 辅助脚本](cmake/README.md) | 运行时 DLL 部署规则 |
@@ -32,7 +32,7 @@
 ## 推荐工作流
 
 1. 按采集数据目录说明准备标定集和扫描组。
-2. 完成相机参数及相位—深度映射标定；MATLAB 流程见 MATLAB 模块说明。
+2. 完成相机参数及相位—深度映射标定；标定脚本可用 MATLAB 流程（参考与对照用途），实际重建以 C++ 后端为准，见 [applications/reconstruction_cpp](applications/reconstruction_cpp/README.md)。
 3. 使用静态采集程序验证单组图案、相机触发和图像命名，再按旋转扫描说明运行多视角流程。
 4. 离线重建、逐组配准与融合使用 C++ 重建模块；GUI 操作见 GUI 说明。
 
@@ -40,7 +40,7 @@
 
 ## 数据与坐标
 
-结构光单组包含 18 张图：黑场、白场、6 张 Gray 编码图、6 张反码图和 4 张相移图。C++ 重建输出坐标和深度以毫米计；采集事件日志记录软件命令和图像状态，不代表旋转台具备绝对位置反馈。旋转轴为开环控制，配准结果应结合日志、点云和验收指标检查。
+当前主线结构光方案为 T16 五位半周期编码，单组包含 16 张图：黑场与白场 2 张、5 位 Gray 正码 5 张、5 位反码 5 张、4 张相移图。旧 T40 方案为四位全周期编码、6 位 Gray、单组 18 张，仅用于回放历史数据，不能与 T16 混用。C++ 重建输出坐标和深度以毫米计；采集事件日志记录软件命令和图像状态，不代表旋转台具备绝对位置反馈。旋转轴为开环控制，配准结果应结合日志、点云和验收指标检查。
 
 相机原图、MATLAB 标定文件、扫描结果和编译目录属于本地数据或构建产物，不作为源码提交。请按各模块说明准备输入数据。
 

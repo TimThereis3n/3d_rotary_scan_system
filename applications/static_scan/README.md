@@ -1,6 +1,8 @@
 # 静态结构光采集
 
-static_scan 连接相机与 DLP 投影仪，播放一轮 18 张结构光图案并保存一组图像。默认输出在 image_saved/static_scan/group_1；可通过 --output 指定本地输出根目录。
+static_scan 连接相机与 DLP 投影仪，播放一轮结构光图案并保存一组图像。默认输出在 image_saved/static_scan/group_1；可通过 --output 指定本地输出根目录。
+
+本模块的图案表固定为旧 T40 方案：黑场、白场、6 位 Gray 正码、6 位反码和 4 步相移，共 18 张。该方案仅用于采集和回放历史数据，不是当前主线。当前主线的 T16 五位半周期方案每组 16 张，由实现在 `applications/PST16_CyclicGC/cpp/capture_once.cpp` 的单组采集程序负责（`--gray-bits 5`）；多姿态采集见 `applications/rotary_scan`。
 
 ## 构建
 

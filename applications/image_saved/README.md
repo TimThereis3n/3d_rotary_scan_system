@@ -21,7 +21,12 @@
 
 ## 单组图像约定
 
-结构光一组通常包含 18 张 BMP 图像：black.bmp、white.bmp、GC1.bmp 至 GC6.bmp、GC1_inv.bmp 至 GC6_inv.bmp，以及 PS1.bmp 至 PS4.bmp。图像语义顺序由采集程序和相机参数共同定义；替换采集顺序时要同步检查相机触发和投影图案配置。
+结构光单组图像随方案不同：
+
+- 当前主线 T16 五位半周期方案为 16 张 BMP：black.bmp、white.bmp、GC1.bmp 至 GC5.bmp、GC1_inv.bmp 至 GC5_inv.bmp，以及 PS1.bmp 至 PS4.bmp。
+- 旧 T40 四位全周期方案为 18 张 BMP，比 T16 多 GC6.bmp 和 GC6_inv.bmp，仅用于回放历史数据。
+
+T16 重建入口会拒绝含 `GC6.bmp` 或 `GC6_inv.bmp` 的目录，避免把旧 T40 图像当作 T16 输入。图像语义顺序由采集程序和相机参数共同定义；替换采集顺序时要同步检查相机触发、投影图案配置和 `--frame-order`（grouped 或 append）。
 
 文件名和组目录必须与所选后端约定一致。C++/GUI 的具体组路径与完整扫描参数见应用目录导航、静态采集说明和旋转扫描说明。
 

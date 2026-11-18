@@ -1,5 +1,10 @@
 # T16 24姿态采集、重建、配准和融合
 
+> 定位：本 MATLAB 流程是最初的算法验证跳板，现仅作**算法参考与性能对照**。
+> 当前主线采集与重建以 C++ 实现为准（采集 `applications/rotary_scan`、
+> `applications/PST16_CyclicGC/cpp`，重建与配准 `applications/reconstruction_cpp`）。
+> 两者结果不一致时，以 C++ 为准，并用这里做回归对照。
+
 入口：`multiview_once.m`。参数集中在顶部，默认`mode='plan'`，只检查计划，不连接设备、不创建采集目录。
 
 命令行或GUI也可调用`run_t16_multiview(struct('mode','plan','frameCount',16,'scanName','david16_trial'))`，传入字段覆盖顶部参数；未传入的字段使用默认值。指定`scanName`时自动选择对应采集目录，显式传入`captureRoot`则使用该目录。
