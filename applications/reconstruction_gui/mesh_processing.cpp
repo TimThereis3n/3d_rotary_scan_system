@@ -4,6 +4,7 @@
 
 #include <QDataStream>
 #include <QElapsedTimer>
+#include <QFile>
 #include <QFileInfo>
 #include <QLocale>
 #include <QSaveFile>
@@ -14,7 +15,6 @@
 #include <pcl/filters/voxel_grid.h>
 #include <pcl/search/kdtree.h>
 #include <pcl/surface/gp3.h>
-#include <pcl/surface/ear_clipping.h>
 #include <pcl/surface/poisson.h>
 #include <Eigen/Eigenvalues>
 
@@ -28,6 +28,7 @@
 #include <queue>
 #include <limits>
 #include <array>
+#include <random>
 
 namespace {
 void validateMesh(const MeshResult& mesh) {
@@ -38,6 +39,48 @@ void validateMesh(const MeshResult& mesh) {
             throw std::runtime_error("Mesh contains non-finite vertices");
     for (auto i : mesh.triangles)
         if (i >= quint64(mesh.vertices.size())) throw std::runtime_error("Mesh vertex index is out of range");
+}
+
+// Preserve every boundary vertex and the boundary winding. A reflex corner
+// cannot be an ear: accepting it folds a concave cap back across its boundary.
+bool triangulateBoundary(const std::vector<Eigen::Vector2d>& points,
+                         const std::vector<quint32>& loop, QVector<quint32>& triangles) {
+    const auto cross=[](const Eigen::Vector2d& a,const Eigen::Vector2d& b,const Eigen::Vector2d& c) {
+        const Eigen::Vector2d ab=b-a,ac=c-a; return ab.x()*ac.y()-ab.y()*ac.x();
+    };
+    double area=0,scale=0;
+    for(size_t i=0;i<points.size();++i) {
+        const auto& a=points[i]; const auto& b=points[(i+1)%points.size()];
+        area+=a.x()*b.y()-a.y()*b.x(); scale=std::max(scale,a.squaredNorm());
+    }
+    const double epsilon=std::max(1e-16,scale*1e-13);
+    if(std::abs(area)<=epsilon) return false;
+    const double direction=area>0?1:-1;
+    std::vector<size_t> remaining(points.size()); std::iota(remaining.begin(),remaining.end(),0);
+    QVector<quint32> added;
+    while(remaining.size()>3) {
+        bool found=false;
+        for(size_t i=0;i<remaining.size();++i) {
+            const auto a=remaining[(i+remaining.size()-1)%remaining.size()],b=remaining[i],c=remaining[(i+1)%remaining.size()];
+            if(direction*cross(points[a],points[b],points[c])<=epsilon) continue;
+            bool contains=false;
+            for(auto p:remaining) {
+                if(p==a || p==b || p==c) continue;
+                // Include points on the diagonal; dropping these makes a
+                // T-junction between the cap and the measured side wall.
+                if(direction*cross(points[a],points[b],points[p])>=-epsilon &&
+                   direction*cross(points[b],points[c],points[p])>=-epsilon &&
+                   direction*cross(points[c],points[a],points[p])>=-epsilon) { contains=true; break; }
+            }
+            if(contains) continue;
+            added << loop[a] << loop[b] << loop[c];
+            remaining.erase(remaining.begin()+i); found=true; break;
+        }
+        if(!found) return false;
+    }
+    if(direction*cross(points[remaining[0]],points[remaining[1]],points[remaining[2]])<=epsilon) return false;
+    added << loop[remaining[0]] << loop[remaining[1]] << loop[remaining[2]];
+    triangles=std::move(added); return true;
 }
 }
 
@@ -110,35 +153,16 @@ void fillMeshHoles(MeshResult& mesh, double maximumRadiusMM, int maximumLoopVert
         Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> eig(covariance);
         if(eig.info()!=Eigen::Success) continue;
         const Eigen::Vector3d normal=eig.eigenvectors().col(0),u=eig.eigenvectors().col(2),v=eig.eigenvectors().col(1);
-        auto projected=pcl::make_shared<pcl::PointCloud<pcl::PointXYZ>>();
-        pcl::Vertices polygon;
+        std::vector<Eigen::Vector2d> projected;
         bool planar=true;
         for(auto index:loop) {
             const auto& p=mesh.vertices[index]; const Eigen::Vector3d d=Eigen::Vector3d(p.x(),p.y(),p.z())-center;
             if(std::abs(d.dot(normal))>std::max(.05,.1*radius)) planar=false;
-            polygon.vertices.push_back(static_cast<quint32>(projected->size()));
-            projected->push_back(pcl::PointXYZ(float(d.dot(u)),float(d.dot(v)),0));
+            projected.emplace_back(d.dot(u),d.dot(v));
         }
         if(!planar) continue;
-        auto input=pcl::make_shared<pcl::PolygonMesh>(); pcl::toPCLPointCloud2(*projected,input->cloud); input->polygons.push_back(polygon);
-        pcl::EarClipping clip; clip.setInputMesh(input); pcl::PolygonMesh filled; clip.process(filled);
-        if(filled.polygons.size()!=loop.size()-2) continue;
-        double area=0;
-        for(size_t i=0;i<loop.size();++i) {
-            const auto& a=(*projected)[i]; const auto& b=(*projected)[(i+1)%loop.size()]; area+=double(a.x)*b.y-double(b.x)*a.y;
-        }
-        if(std::abs(area)<1e-12) continue;
         QVector<quint32> triangles;
-        for(const auto& face:filled.polygons) {
-            if(face.vertices.size()!=3) { triangles.clear(); break; }
-            auto a=face.vertices[0],b=face.vertices[1],c=face.vertices[2];
-            if(a>=loop.size() || b>=loop.size() || c>=loop.size()) { triangles.clear(); break; }
-            const auto& pa=(*projected)[a]; const auto& pb=(*projected)[b]; const auto& pc=(*projected)[c];
-            const double direction=double(pb.x-pa.x)*(pc.y-pa.y)-double(pb.y-pa.y)*(pc.x-pa.x);
-            if(direction*area<0) std::swap(b,c);
-            triangles << loop[a] << loop[b] << loop[c];
-        }
-        if(triangles.size()==qsizetype((loop.size()-2)*3)) added+=triangles;
+        if(triangulateBoundary(projected,loop,triangles)) added+=triangles;
     }
     MeshResult candidate = mesh;
     candidate.triangles += added;
@@ -148,6 +172,76 @@ void fillMeshHoles(MeshResult& mesh, double maximumRadiusMM, int maximumLoopVert
 }
 
 namespace {
+void fitMeasuredBase(const pcl::PointCloud<pcl::PointNormal>& cloud,
+                     const MeshOptions& options, MeshResult& result) {
+    const int axis=options.bottomAxis,u=(axis+1)%3,v=(axis+2)%3;
+    const double sign=options.bottomMaximum?1:-1;
+    const double cell=std::max(.6,options.voxelMM*2), tolerance=std::clamp(options.voxelMM*1.5,.2,.6);
+    std::map<std::array<qint64,2>,Eigen::Vector3d> envelope;
+    double lo=std::numeric_limits<double>::max(),hi=-lo;
+    for(const auto& p:cloud) {
+        const Eigen::Vector3d point(p.x,p.y,p.z);
+        lo=std::min(lo,sign*point[axis]); hi=std::max(hi,sign*point[axis]);
+        const std::array<qint64,2> key={qint64(std::floor(point[u]/cell)),qint64(std::floor(point[v]/cell))};
+        auto inserted=envelope.emplace(key,point);
+        if(!inserted.second && sign*point[axis]>sign*inserted.first->second[axis]) inserted.first->second=point;
+    }
+    // One lowest observation per lateral cell gives the sparse rim a vote
+    // independent of the much denser vertical side walls.
+    const double band=std::clamp((hi-lo)*.2,4.,25.);
+    std::vector<Eigen::Vector3d> candidates;
+    Eigen::Vector2d lower=Eigen::Vector2d::Constant(std::numeric_limits<double>::max()),upper=-lower;
+    for(const auto& item:envelope) if(sign*item.second[axis]>=hi-band) {
+        candidates.push_back(item.second);
+        const Eigen::Vector2d p(item.second[u],item.second[v]); lower=lower.cwiseMin(p); upper=upper.cwiseMax(p);
+    }
+    const auto failure=[] { throw std::runtime_error("Cannot reliably fit a flat base rim; check bottom direction, or disable rim fitting for an axis-aligned cut"); };
+    if(candidates.size()<30) failure();
+    std::mt19937 random(42); std::uniform_int_distribution<size_t> choose(0,candidates.size()-1);
+    Eigen::Vector3d normal=Eigen::Vector3d::Zero(); double plane=0; size_t best=0;
+    constexpr double minimumAlignment=.8660254037844386; // Within 30 degrees of the selected bottom direction.
+    for(int iteration=0;iteration<4000;++iteration) {
+        const auto a=choose(random),b=choose(random),c=choose(random);
+        if(a==b || a==c || b==c) continue;
+        Eigen::Vector3d n=(candidates[b]-candidates[a]).cross(candidates[c]-candidates[a]);
+        if(n.squaredNorm()<1e-12) continue;
+        n.normalize(); if(sign*n[axis]<0) n=-n;
+        if(sign*n[axis]<minimumAlignment) continue;
+        const double d=n.dot(candidates[a]); size_t count=0;
+        for(const auto& p:candidates) if(std::abs(n.dot(p)-d)<=tolerance) ++count;
+        if(count>best) { best=count; normal=n; plane=d; }
+    }
+    if(best<30 || best<candidates.size()*.25) failure();
+    for(int pass=0;pass<2;++pass) {
+        Eigen::Vector3d center=Eigen::Vector3d::Zero(); size_t count=0;
+        for(const auto& p:candidates) if(std::abs(normal.dot(p)-plane)<=tolerance) { center+=p; ++count; }
+        if(count<30) failure();
+        center/=double(count); Eigen::Matrix3d covariance=Eigen::Matrix3d::Zero();
+        for(const auto& p:candidates) if(std::abs(normal.dot(p)-plane)<=tolerance) {
+            const Eigen::Vector3d d=p-center; covariance+=d*d.transpose();
+        }
+        Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> eig(covariance/double(count));
+        if(eig.info()!=Eigen::Success || eig.eigenvalues()[1]<cell*cell) failure();
+        normal=eig.eigenvectors().col(0); if(sign*normal[axis]<0) normal=-normal;
+        plane=normal.dot(center);
+    }
+    Eigen::Vector2d inlierLo=upper,inlierHi=lower; double squared=0; size_t count=0;
+    for(const auto& p:candidates) {
+        const double distance=normal.dot(p)-plane;
+        if(std::abs(distance)>tolerance) continue;
+        const Eigen::Vector2d lateral(p[u],p[v]); inlierLo=inlierLo.cwiseMin(lateral); inlierHi=inlierHi.cwiseMax(lateral);
+        squared+=distance*distance; ++count;
+    }
+    if(count<30 || count<candidates.size()*.25 || sign*normal[axis]<minimumAlignment ||
+       ((inlierHi-inlierLo).array()<.55*(upper-lower).array()).any()) failure();
+    double minimumProjection=std::numeric_limits<double>::max();
+    for(const auto& p:cloud) minimumProjection=std::min(minimumProjection,normal.dot(Eigen::Vector3d(p.x,p.y,p.z)));
+    if(plane-options.bottomInsetMM<=minimumProjection) throw std::runtime_error("Base inset must be smaller than model height");
+    result.basePlaneFitted=true; result.baseNormal=QVector3D(float(normal.x()),float(normal.y()),float(normal.z()));
+    result.basePlaneMM=plane-options.bottomInsetMM;
+    result.baseFitPoints=qsizetype(count); result.baseFitRMSE=std::sqrt(squared/count);
+}
+
 pcl::PointCloud<pcl::PointNormal>::Ptr closedSurfaceSamples(
         const pcl::PointCloud<pcl::PointNormal>::Ptr& input, double spacing) {
     // Disconnected dust must not create a bridge through a missing base. Keep
@@ -241,20 +335,29 @@ void weldGeneratedVertices(MeshResult& mesh) {
 }
 
 void clipAndCapMesh(MeshResult& mesh, int axis, bool maximumSide, double planeMM) {
-    validateMesh(mesh);
     if(axis<0 || axis>2 || !std::isfinite(planeMM)) throw std::runtime_error("Invalid base plane");
+    QVector3D normal; normal[axis]=maximumSide?1.f:-1.f;
+    clipAndCapMesh(mesh,normal,planeMM*(maximumSide?1:-1));
+}
+
+void clipAndCapMesh(MeshResult& mesh, const QVector3D& normal, double planeMM) {
+    validateMesh(mesh);
+    Eigen::Vector3d n(normal.x(),normal.y(),normal.z());
+    if(!n.allFinite() || n.norm()<1e-8 || !std::isfinite(planeMM)) throw std::runtime_error("Invalid base plane");
+    const double plane=planeMM/n.norm(); n.normalize();
     MeshResult cut=mesh; cut.triangles.clear();
-    const float plane=float(planeMM);
     std::unordered_map<quint64,quint32> intersections;
-    auto distance=[&](quint32 i) { return double(cut.vertices[i][axis]-plane)*(maximumSide?1:-1); };
+    auto distance=[&](quint32 i) { const auto& p=cut.vertices[i]; return n.dot(Eigen::Vector3d(p.x(),p.y(),p.z()))-plane; };
     auto crossing=[&](quint32 a,quint32 b) {
         const auto key=(quint64(std::min(a,b))<<32)|std::max(a,b);
         const auto found=intersections.find(key); if(found!=intersections.end()) return found->second;
         const auto da=distance(a),db=distance(b);
-        if(std::abs(da)<1e-6) return a;
-        if(std::abs(db)<1e-6) return b;
-        auto p=cut.vertices[a]+float(da/(da-db))*(cut.vertices[b]-cut.vertices[a]); p[axis]=plane;
-        const auto index=quint32(cut.vertices.size()); cut.vertices.push_back(p); intersections.emplace(key,index); return index;
+        if(da==0) return a;
+        if(db==0) return b;
+        const auto& pa=cut.vertices[a]; const auto& pb=cut.vertices[b];
+        Eigen::Vector3d p=Eigen::Vector3d(pa.x(),pa.y(),pa.z())+da/(da-db)*Eigen::Vector3d(pb.x()-double(pa.x()),pb.y()-double(pa.y()),pb.z()-double(pa.z()));
+        p-=n*(n.dot(p)-plane);
+        const auto index=quint32(cut.vertices.size()); cut.vertices.push_back(QVector3D(float(p.x()),float(p.y()),float(p.z()))); intersections.emplace(key,index); return index;
     };
     for(qsizetype i=0;i<mesh.triangles.size();i+=3) {
         std::vector<quint32> polygon;
@@ -278,13 +381,30 @@ void clipAndCapMesh(MeshResult& mesh, int axis, bool maximumSide, double planeMM
     }
     for(const auto& edge:counts) if(edge.second==1) {
         const auto a=quint32(edge.first>>32),b=quint32(edge.first);
-        if(std::abs(cut.vertices[a][axis]-plane)>1e-4 || std::abs(cut.vertices[b][axis]-plane)>1e-4)
+        if(std::abs(distance(a))>1e-4 || std::abs(distance(b))>1e-4)
             throw std::runtime_error("Closed reconstruction still has side openings; adjust sampling or closed detail");
     }
     const auto before=cut.triangles.size()/3;
     fillMeshHoles(cut,std::numeric_limits<double>::max(),16384);
     cut.baseFaces=cut.triangles.size()/3-before;
     if(meshBoundaryEdges(cut)!=0) throw std::runtime_error("Base boundary could not be closed; adjust base direction or inset");
+    // A nested inner loop requires a cap with a hole, rather than overlapping
+    // independent disks. Refuse such a cut instead of reporting it as closed.
+    for(qsizetype i=before*3;i<cut.triangles.size();i+=3) {
+        const auto& a=cut.vertices[cut.triangles[i]]; const auto& b=cut.vertices[cut.triangles[i+1]]; const auto& c=cut.vertices[cut.triangles[i+2]];
+        if(n.dot(Eigen::Vector3d(b.x()-double(a.x()),b.y()-double(a.y()),b.z()-double(a.z())).cross(
+                 Eigen::Vector3d(c.x()-double(a.x()),c.y()-double(a.y()),c.z()-double(a.z()))))<=0)
+            throw std::runtime_error("Base has nested or inverted contours; choose another inset or retain the opening");
+    }
+    struct Incidence { unsigned count=0; int direction=0; };
+    std::unordered_map<quint64,Incidence> incidence;
+    for(qsizetype i=0;i<cut.triangles.size();i+=3) for(int j=0;j<3;++j) {
+        const auto a=cut.triangles[i+j],b=cut.triangles[i+(j+1)%3];
+        auto& edge=incidence[(quint64(std::min(a,b))<<32)|std::max(a,b)]; ++edge.count; edge.direction+=a<b?1:-1;
+    }
+    for(const auto& edge:incidence) if(edge.second.count!=2 || edge.second.direction!=0)
+        throw std::runtime_error("Closed mesh has inconsistent face winding or non-manifold edges; adjust reconstruction settings");
+    cut.baseNormal=normal.normalized(); cut.basePlaneMM=plane;
     compactVertices(cut); mesh=std::move(cut);
 }
 
@@ -299,7 +419,7 @@ MeshResult reconstructMesh(const QString& path, const MeshOptions& options) {
             options.closedDepth<mesh_limits::minimumClosedDepth || options.closedDepth>mesh_limits::maximumClosedDepth || options.bottomAxis<0 || options.bottomAxis>2 ||
             !std::isfinite(options.bottomInsetMM) || options.bottomInsetMM<0)
             throw std::runtime_error("Invalid meshing parameters");
-        auto loaded = loadPlyPointCloud(path);
+        auto loaded = loadPointCloud(path);
         result.inputPoints = loaded.points.size();
         auto cloud = pcl::make_shared<pcl::PointCloud<pcl::PointXYZ>>();
         cloud->reserve(size_t(loaded.points.size()));
@@ -330,13 +450,14 @@ MeshResult reconstructMesh(const QString& path, const MeshOptions& options) {
                 valid->push_back(p);
         if (valid->size() < 4) throw std::runtime_error("Cannot estimate usable surface normals");
         pcl::PolygonMesh mesh;
-        double basePlane=0;
         if(options.closedSurface) {
             valid=closedSurfaceSamples(valid,options.voxelMM);
             float lo=(*valid)[0].getVector3fMap()[options.bottomAxis],hi=lo;
             for(const auto& p:*valid) { lo=std::min(lo,p.getVector3fMap()[options.bottomAxis]); hi=std::max(hi,p.getVector3fMap()[options.bottomAxis]); }
             if(options.flatBase && options.bottomInsetMM>=hi-lo) throw std::runtime_error("Base inset must be smaller than model height");
-            basePlane=options.bottomMaximum?hi-options.bottomInsetMM:lo+options.bottomInsetMM;
+            result.baseNormal[options.bottomAxis]=options.bottomMaximum?1.f:-1.f;
+            result.basePlaneMM=options.bottomMaximum?hi-options.bottomInsetMM:-lo-options.bottomInsetMM;
+            if(options.flatBase && options.fitBasePlane) fitMeasuredBase(*valid,options,result);
             pcl::Poisson<pcl::PointNormal> poisson;
             poisson.setDepth(options.closedDepth); poisson.setScale(1.2f); poisson.setSamplesPerNode(1.5f);
             poisson.setPointWeight(4); poisson.setManifold(true); poisson.setOutputPolygons(false);
@@ -368,7 +489,7 @@ MeshResult reconstructMesh(const QString& path, const MeshOptions& options) {
             fillMeshHoles(result,options.maximumHoleRadiusMM);
             result.holeFaces=result.triangles.size()/3-result.facesBeforeFill;
         }
-        if(options.closedSurface && options.flatBase) clipAndCapMesh(result,options.bottomAxis,options.bottomMaximum,basePlane);
+        if(options.closedSurface && options.flatBase) clipAndCapMesh(result,result.baseNormal,result.basePlaneMM);
         const auto beforeHoles=result.triangles.size()/3;
         if (options.fillHoles) fillMeshHoles(result, options.maximumHoleRadiusMM);
         result.holeFaces+=result.triangles.size()/3-beforeHoles;
@@ -379,6 +500,69 @@ MeshResult reconstructMesh(const QString& path, const MeshOptions& options) {
     }
     result.elapsedSeconds = timer.elapsed() / 1000.0;
     return result;
+}
+
+MeshResult loadStlMesh(const QString& path) {
+    MeshResult result;
+    QElapsedTimer timer; timer.start();
+    try {
+        if(QFileInfo(path).suffix().compare(QStringLiteral("stl"),Qt::CaseInsensitive)!=0)
+            throw std::runtime_error("Choose an STL model file");
+        QFile file(path);
+        if(!file.open(QIODevice::ReadOnly)) throw std::runtime_error(file.errorString().toStdString());
+        constexpr qsizetype maximumFaces=2000000;
+        if(file.size()>512LL*1024*1024) throw std::runtime_error("STL is larger than 512 MB; simplify the model before importing");
+        auto append=[&](const std::array<QVector3D,3>& triangle) {
+            if(result.triangles.size()/3>=maximumFaces) throw std::runtime_error("STL has more than 2000000 triangles; simplify the model before importing");
+            for(const auto& p:triangle) {
+                if(!std::isfinite(p.x()) || !std::isfinite(p.y()) || !std::isfinite(p.z()))
+                    throw std::runtime_error("STL contains non-finite coordinates");
+                result.triangles.push_back(quint32(result.vertices.size())); result.vertices.push_back(p);
+            }
+        };
+        QDataStream binary(&file); binary.setByteOrder(QDataStream::LittleEndian);
+        binary.setFloatingPointPrecision(QDataStream::SinglePrecision);
+        quint32 faces=0;
+        if(file.size()>=84) { file.seek(80); binary>>faces; }
+        // Binary headers may also start with 'solid'. Use the record count
+        // and exact file length instead of interpreting those as ASCII.
+        if(file.size()>=84 && file.size()==84+qint64(faces)*50) {
+            if(faces>maximumFaces) throw std::runtime_error("STL has more than 2000000 triangles; simplify the model before importing");
+            result.vertices.reserve(qsizetype(faces)*3); result.triangles.reserve(qsizetype(faces)*3);
+            for(quint32 i=0;i<faces;++i) {
+                float ignoredNormal=0; for(int j=0;j<3;++j) binary>>ignoredNormal;
+                std::array<QVector3D,3> triangle;
+                for(auto& p:triangle) { float x=0,y=0,z=0; binary>>x>>y>>z; p=QVector3D(x,y,z); }
+                quint16 attribute=0; binary>>attribute;
+                if(binary.status()!=QDataStream::Ok) throw std::runtime_error("Incomplete binary STL triangle");
+                append(triangle);
+            }
+        } else {
+            file.seek(0); QTextStream stream(&file); stream.setLocale(QLocale::c());
+            int state=0,vertex=0; std::array<QVector3D,3> triangle;
+            while(!stream.atEnd()) {
+                const auto line=stream.readLine(4096).simplified(); if(line.isEmpty()) continue;
+                const auto words=line.split(QLatin1Char(' ')); const auto& command=words[0];
+                if(state==0 && command==QStringLiteral("solid")) state=1;
+                else if(state==1 && command==QStringLiteral("endsolid")) state=0;
+                else if(state==1 && words.size()==5 && command==QStringLiteral("facet") && words[1]==QStringLiteral("normal")) state=2;
+                else if(state==2 && line==QStringLiteral("outer loop")) { state=3; vertex=0; }
+                else if(state==3 && words.size()==4 && command==QStringLiteral("vertex")) {
+                    bool xok=false,yok=false,zok=false;
+                    const float x=words[1].toFloat(&xok),y=words[2].toFloat(&yok),z=words[3].toFloat(&zok);
+                    if(!xok || !yok || !zok) throw std::runtime_error("Invalid STL vertex coordinates");
+                    triangle[size_t(vertex++)]=QVector3D(x,y,z); if(vertex==3) state=4;
+                } else if(state==4 && line==QStringLiteral("endloop")) state=5;
+                else if(state==5 && line==QStringLiteral("endfacet")) { append(triangle); state=1; }
+                else throw std::runtime_error("Invalid ASCII STL triangle data");
+            }
+            if(state!=0 || stream.status()!=QTextStream::Ok) throw std::runtime_error("Incomplete ASCII STL model");
+        }
+        validateMesh(result);
+    } catch(const std::exception& error) {
+        result.vertices.clear(); result.triangles.clear(); result.error=QString::fromLocal8Bit(error.what());
+    }
+    result.elapsedSeconds=timer.elapsed()/1000.; return result;
 }
 
 void saveMesh(const QString& path, const MeshResult& mesh) {

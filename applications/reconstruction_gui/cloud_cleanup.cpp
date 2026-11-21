@@ -1,4 +1,5 @@
 #include "cloud_cleanup.h"
+#include "point_cloud_data.h"
 
 #include <Eigen/Eigenvalues>
 #include <QFileInfo>
@@ -287,56 +288,10 @@ CloudCleanupResult cleanPointCloud(const PointCloudGroupData& cloud, const Point
     return result;
 }
 
-namespace {
-void writePointCloud(QFileDevice& file, const PointCloudGroupData& cloud) {
-    if (cloud.points.isEmpty() || (cloud.hasColor && cloud.colors.size() != cloud.points.size()))
-        throw std::runtime_error("Empty or invalid point cloud");
-    auto write = [&file](const QByteArray& data) {
-        if (file.write(data) != data.size()) throw std::runtime_error(file.errorString().toStdString());
-    };
-    QByteArray header = "ply\nformat binary_little_endian 1.0\ncomment units millimetres\nelement vertex ";
-    header += QByteArray::number(cloud.points.size());
-    header += "\nproperty float x\nproperty float y\nproperty float z\n";
-    if (cloud.hasColor) header += "property uchar red\nproperty uchar green\nproperty uchar blue\n";
-    write(header+"end_header\n");
-    const qsizetype stride = cloud.hasColor ? 15 : 12;
-    constexpr qsizetype batch = 8192;
-    QByteArray data;
-    for (qsizetype first = 0; first < cloud.points.size(); first += batch) {
-        const qsizetype count = std::min(batch, cloud.points.size()-first);
-        data.resize(count*stride);
-        char* bytes = data.data();
-        for (qsizetype i = 0; i < count; ++i, bytes += stride) {
-            const auto& point = cloud.points[first+i];
-            for (int axis = 0; axis < 3; ++axis) {
-                const float value = point[axis];
-                quint32 bits;
-                std::memcpy(&bits, &value, sizeof(bits));
-                qToLittleEndian(bits, bytes+4*axis);
-            }
-            if (cloud.hasColor) {
-                const auto color = cloud.colors[first+i];
-                bytes[12] = char(qRed(color));
-                bytes[13] = char(qGreen(color));
-                bytes[14] = char(qBlue(color));
-            }
-        }
-        write(data);
-    }
-}
-}
-
 void saveCleanedPointCloud(const QString& path, const PointCloudGroupData& cloud) {
-    QSaveFile file(path);
-    if (!file.open(QIODevice::WriteOnly)) throw std::runtime_error(file.errorString().toStdString());
-    writePointCloud(file, cloud);
-    if (!file.commit()) throw std::runtime_error(file.errorString().toStdString());
+    savePointCloud(path,cloud);
 }
 
 void saveEditedPointCloud(const QString& path, const PointCloudGroupData& cloud) {
-    QTemporaryFile file(QFileInfo(path).absolutePath() + QStringLiteral("/.point-cloud-XXXXXX"));
-    if (!file.open()) throw std::runtime_error(file.errorString().toStdString());
-    writePointCloud(file, cloud);
-    if (!file.flush() || !file.rename(path)) throw std::runtime_error(file.errorString().toStdString());
-    file.setAutoRemove(false);
+    savePointCloudNewFile(path,cloud);
 }

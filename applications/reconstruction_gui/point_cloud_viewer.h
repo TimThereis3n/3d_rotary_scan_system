@@ -86,6 +86,7 @@ public:
     bool canUndoPointRemoval() const;
     void undoPointRemoval();
     PointCloudGroupData editedVisibleCloud() const;
+    PointCloudGroupData visibleCloud() const;
     void setLandmarks(const QVector<QVector3D>& points, const QVector<int>& numbers, bool connectPoints = false);
     qsizetype landmarkCount() const { return landmarks_.size(); }
     bool pickPoint(const QPointF& pixel, QVector3D& point) const;

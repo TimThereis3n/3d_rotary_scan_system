@@ -38,6 +38,7 @@ private:
     void updateControlSummary();
     void applyViewerControls();
     void saveScreenshot();
+    void exportPointCloud();
 
     QString loadMessage_ = QStringLiteral("未加载点云");
     QString loadingPath_;
@@ -47,5 +48,6 @@ private:
     PointCloudViewer* viewer_ = nullptr;
     QComboBox* groupCombo_ = nullptr;
     QFutureWatcher<PointCloudLoadResult>* loadWatcher_ = nullptr;
+    QFutureWatcher<QString>* exportWatcher_ = nullptr;
     Ui::PointCloudPreviewDialog* ui_ = nullptr;
 };

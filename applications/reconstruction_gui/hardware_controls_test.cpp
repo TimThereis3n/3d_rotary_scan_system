@@ -87,6 +87,17 @@ int simulateStorageBackend() {
         QFile record(QDir(qEnvironmentVariable("RECON_GUI_STORAGE_TEST")).filePath(QStringLiteral("multiview.json")));
         check(record.open(QIODevice::WriteOnly),"mock multiview record");
         check(record.write(QJsonDocument(QJsonObject{{QStringLiteral("arguments"),QJsonArray::fromStringList(arguments)}}).toJson())>0,"mock multiview arguments");
+        if (qEnvironmentVariableIsSet("RECON_GUI_PARTIAL_TEST")) {
+            const QString partial = QDir(output).filePath(QStringLiteral("rotary_icp_partial.ply"));
+            writeMockCleanupScene(partial);
+            QFile report(QDir(output).filePath(QStringLiteral("scan_run.json")));
+            check(report.open(QIODevice::WriteOnly), "mock partial scan report");
+            const QJsonObject data{{QStringLiteral("finalized"),1}, {QStringLiteral("outputWritten"),1},
+                {QStringLiteral("registeredCount"),1}, {QStringLiteral("unresolvedCount"),1},
+                {QStringLiteral("finalPoints"),1802}, {QStringLiteral("finalPly"),partial}};
+            check(report.write(QJsonDocument(data).toJson()) > 0, "write partial scan report");
+            return 2;
+        }
         writeMockCleanupScene(QDir(output).filePath(QStringLiteral("rotary_icp_merged.ply")));
         if (arguments.contains(QStringLiteral("--t16-visibility")))
             writeMockCleanupScene(QDir(output).filePath(QStringLiteral("rotary_icp_merged_cleaned.ply")));
@@ -286,6 +297,16 @@ void checkSingleViewStorage() {
         args=readRecord(QStringLiteral("multiview")).value(QStringLiteral("arguments")).toArray();checkT16(args);
         check(args.contains(QStringLiteral("--t16-visibility"))==enabled,"online visibility selection is forwarded");
     }
+    qputenv("RECON_GUI_PARTIAL_TEST", "1");
+    for (bool online : {false, true}) {
+        const auto output = fixture.filePath(online ? QStringLiteral("partial_online") : QStringLiteral("partial_offline"));
+        window.findChild<QLineEdit*>(online ? "rotaryCaptureReconstructOutputEdit" : "rotaryRebuildOutputEdit")->setText(output);
+        waitTask(window.findChild<QPushButton*>(online ? "rotaryCaptureReconstructButton" : "rotaryRebuildButton"));
+        const auto cleaned = QDir(output).filePath(QStringLiteral("rotary_icp_partial_cleaned.ply"));
+        check(QFileInfo::exists(cleaned) && previewPath->text() == cleaned,
+              "partial registration is available for preview and cleanup");
+    }
+    qunsetenv("RECON_GUI_PARTIAL_TEST");
     qunsetenv("RECON_GUI_STORAGE_TEST");
 }
 #endif
@@ -420,8 +441,9 @@ int main(int argc, char *argv[]) {
         auto *servoWriteStatus = window.findChild<QLabel *>("servoWriteStatus");
         auto *reconstructionWriteStatus = window.findChild<QLabel *>("reconstructionWriteStatus");
         auto *icpWriteStatus = window.findChild<QLabel *>("icpWriteStatus");
-        const int expectedPageCount = 6;
+        const int expectedPageCount = 7;
         check(pages && pages->tabText(5) == QStringLiteral("手动特征对齐"), "manual feature alignment page");
+        check(pages && pages->tabText(6) == QStringLiteral("数据发布"), "data publication is a separate page");
         check(pages && pages->count() == expectedPageCount && pages->tabText(2) == QStringLiteral("参数配置") &&
                   pages->tabText(3) == QStringLiteral("点云预览") && pages->tabText(4) == QStringLiteral("网格化&&填充"),
               "parameter and point cloud pages follow the existing hardware and reconstruction pages");

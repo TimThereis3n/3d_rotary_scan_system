@@ -5,7 +5,7 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets SerialPort Core5Compat OpenGL OpenGLWidgets Concurrent)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets SerialPort Core5Compat OpenGL OpenGLWidgets Concurrent Network)
 # Honor an explicit PCL_DIR first, then search configured package prefixes and
 # common installation layouts (including vcpkg triplet installations).
 set(GUI_PCL_ROOT "" CACHE PATH "PCL installation prefix used by the reconstruction GUI")
@@ -104,6 +104,7 @@ add_executable(reconstruction_gui
     main.cpp
     main_window.cpp
     main_window.h
+    mobile_connection_dialog.cpp mobile_connection_dialog.h
     task_paths.h
     main_window.ui
     hardware_backend.cpp
@@ -163,6 +164,19 @@ target_include_directories(reconstruction_gui SYSTEM PRIVATE ${GUI_PYLON_INCLUDE
 target_link_libraries(reconstruction_gui PRIVATE Qt6::Widgets Qt6::SerialPort
     Qt6::Core5Compat Qt6::OpenGL Qt6::OpenGLWidgets Qt6::Concurrent
     gui_point_cloud_dependencies dlp_core ${GUI_PYLON_LIBRARIES})
+target_link_libraries(reconstruction_gui PRIVATE Qt6::Network)
+add_custom_target(gui_mobile_service_files
+    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:reconstruction_gui>/mobile_service"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${PROJECT_ROOT}/applications/mobile_companion/service/scan_service.py"
+        "${PROJECT_ROOT}/applications/mobile_companion/service/geometry.py"
+        "${PROJECT_ROOT}/applications/mobile_companion/service/ai_assistant.py"
+        "${PROJECT_ROOT}/applications/mobile_companion/service/requirements-qr.txt"
+        "$<TARGET_FILE_DIR:reconstruction_gui>/mobile_service"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+        "${PROJECT_ROOT}/applications/mobile_companion/service/qr_vendor"
+        "$<TARGET_FILE_DIR:reconstruction_gui>/mobile_service/qr_vendor")
+add_dependencies(reconstruction_gui gui_mobile_service_files)
 include(${PROJECT_ROOT}/cmake/RuntimeDeps.cmake)
 copy_camera_runtime_deps(reconstruction_gui)
 copy_dlp_runtime_deps(reconstruction_gui)
@@ -182,8 +196,47 @@ else()
     target_compile_options(reconstruction_gui PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 
+add_executable(mesh_reconstruct_cli EXCLUDE_FROM_ALL mesh_reconstruct_cli.cpp
+    mesh_processing.cpp mesh_processing.h point_cloud_data.cpp point_cloud_data.h)
+target_link_libraries(mesh_reconstruct_cli PRIVATE Qt6::Widgets gui_point_cloud_dependencies)
+if(MSVC)
+    target_compile_options(mesh_reconstruct_cli PRIVATE /W4 /permissive- /utf-8)
+endif()
+copy_gui_pcl_runtime(mesh_reconstruct_cli)
+
 include(CTest)
 if(BUILD_TESTING)
+    add_executable(host_progress_test host_progress_test.cpp host_progress.h)
+    target_link_libraries(host_progress_test PRIVATE Qt6::Core)
+    if(MSVC)
+        target_compile_options(host_progress_test PRIVATE /W4 /permissive- /utf-8)
+    endif()
+    add_test(NAME host_progress_test COMMAND host_progress_test)
+    set_tests_properties(host_progress_test PROPERTIES LABELS "cli" TIMEOUT 15)
+    add_executable(point_cloud_formats_test point_cloud_formats_test.cpp point_cloud_data.cpp point_cloud_data.h point_cloud_formats.h)
+    target_link_libraries(point_cloud_formats_test PRIVATE Qt6::Widgets gui_point_cloud_dependencies)
+    if(MSVC)
+        target_compile_options(point_cloud_formats_test PRIVATE /W4 /permissive- /utf-8)
+    endif()
+    copy_gui_pcl_runtime(point_cloud_formats_test)
+    add_test(NAME point_cloud_formats_test COMMAND point_cloud_formats_test)
+    set_tests_properties(point_cloud_formats_test PROPERTIES LABELS "cli" TIMEOUT 90)
+    add_executable(mobile_connection_test mobile_connection_test.cpp
+        mobile_connection_dialog.cpp mobile_connection_dialog.h point_cloud_data.cpp point_cloud_data.h)
+    target_link_libraries(mobile_connection_test PRIVATE Qt6::Widgets)
+    target_link_libraries(mobile_connection_test PRIVATE Qt6::Network Qt6::Concurrent)
+    target_link_libraries(mobile_connection_test PRIVATE gui_point_cloud_dependencies)
+    copy_gui_pcl_runtime(mobile_connection_test)
+    if(MSVC)
+        target_compile_options(mobile_connection_test PRIVATE /W4 /permissive- /utf-8)
+    endif()
+    add_test(NAME mobile_connection_test COMMAND mobile_connection_test)
+    set_tests_properties(mobile_connection_test PROPERTIES LABELS "gui" TIMEOUT 30
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    if(WIN32)
+        set_property(TEST mobile_connection_test APPEND PROPERTY ENVIRONMENT
+            "QT_QPA_PLATFORM_PLUGIN_PATH=${QT_BIN_DIR}/../plugins/platforms")
+    endif()
     add_executable(cloud_cleanup_test cloud_cleanup_test.cpp cloud_cleanup.cpp cloud_cleanup.h
         point_cloud_data.cpp point_cloud_data.h)
     target_link_libraries(cloud_cleanup_test PRIVATE Qt6::Widgets gui_point_cloud_dependencies)
@@ -265,6 +318,7 @@ if(BUILD_TESTING)
     target_compile_definitions(hardware_controls_test PRIVATE RECONSTRUCTION_GUI_TESTING)
     target_link_libraries(hardware_controls_test PRIVATE Qt6::Widgets Qt6::SerialPort
         Qt6::Core5Compat gui_point_cloud_dependencies dlp_core ${GUI_PYLON_LIBRARIES})
+    target_link_libraries(hardware_controls_test PRIVATE Qt6::Network Qt6::Concurrent)
     if(MSVC)
         target_compile_options(hardware_controls_test PRIVATE /W4 /permissive- /utf-8)
     endif()

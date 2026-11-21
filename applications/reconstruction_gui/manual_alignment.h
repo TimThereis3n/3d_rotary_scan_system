@@ -45,4 +45,4 @@ PointCloudGroupData transformedManualCloud(const ManualAlignmentCloud& cloud,
 QJsonObject manualAlignmentProject(const ManualAlignmentSession& session, const QString& directory);
 ManualAlignmentSession loadManualAlignmentProject(const QString& path);
 void saveManualAlignmentProject(const ManualAlignmentSession& session, const QString& path);
-QString exportManualAlignmentSession(const ManualAlignmentSession& session, const QString& parent);
+QString exportManualAlignmentSession(const ManualAlignmentSession& session, const QString& parent, const QString& format = QStringLiteral("ply"));

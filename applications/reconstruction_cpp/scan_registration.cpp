@@ -34,6 +34,8 @@ AxisEstimation estimateScanAxis(const std::vector<ScanGroup>& groups,
     std::vector<Eigen::Vector3d> axes;
     std::vector<std::size_t> probeIndices;
     for (int i = 0; i < pairCount; ++i) {
+        if (groups[static_cast<std::size_t>(i)].status == GroupStatus::Failed ||
+            groups[static_cast<std::size_t>(i+1)].status == GroupStatus::Failed) continue;
         AxisProbe probe;
         probe.sourceId = groups[static_cast<std::size_t>(i+1)].id;
         probe.referenceId = groups[static_cast<std::size_t>(i)].id;
@@ -56,7 +58,7 @@ AxisEstimation estimateScanAxis(const std::vector<ScanGroup>& groups,
         estimation.reason = "Robust consensus from accepted adjacent free-ICP probes";
         return estimation;
     }
-    estimation.reason = "Adjacent free-ICP axes did not reach a majority consensus; registration stopped. Supply a measured axis or select legacy-axis explicitly";
+    estimation.reason = "Adjacent free-ICP axes did not reach a majority consensus; using free registration";
     return estimation;
 }
 
@@ -258,13 +260,14 @@ const char* statusName(GroupStatus status) {
 
 void checkScanDependencies(const ScanResult& scan,const QualityOptions& quality) {
     std::set<int> ids;
+    int anchors = 0;
     for (const auto& group:scan.groups) {
         if (!ids.insert(group.id).second) throw std::runtime_error("Duplicate scan group ID");
         if (group.status!=GroupStatus::Registered) continue;
         if (!rigid(group.global) || !coordinatesWithinBounds(transformPoints(group.localPoints,group.global),quality.maxGlobalCoordinateMM))
             throw std::runtime_error("Registered group has invalid global geometry");
         if (group.referenceId==0) {
-            if (&group!=&scan.groups.front() || (group.global.R-Eigen::Matrix3d::Identity()).norm()>1e-12 || group.global.t.norm()>1e-12)
+            if (++anchors != 1 || (group.global.R-Eigen::Matrix3d::Identity()).norm()>1e-12 || group.global.t.norm()>1e-12)
                 throw std::runtime_error("Invalid global anchor");
             continue;
         }
@@ -331,28 +334,25 @@ ScanResult registerScan(std::vector<ScanGroup> groups,const ScanOptions& options
     scan.effectiveRegistration = runtimeOptions.registration;
     scan.axisEstimation = axisEstimation;
     if (axisEstimation.attempted && !axisEstimation.reliable) {
-        for (auto& group:scan.groups) {
-            group.failureReason=axisEstimation.reason;
-            event(scan,group,GroupStatus::Failed,group.failureReason);
-        }
-        scan.finalized=true;
-        if (observer) observer(scan);
-        return scan;
+        runtimeOptions.registration.mode = RegistrationMode::FreePointToPlane;
+        runtimeOptions.registration.enforceAxisConsistency = false;
+        scan.effectiveRegistration = runtimeOptions.registration;
     }
-    auto& anchor=scan.groups.front();
-    if (anchor.status==GroupStatus::Pending && coordinatesWithinBounds(anchor.localPoints,runtimeOptions.registration.quality.maxGlobalCoordinateMM)) {
-        anchor.global=RowTransform{};
-        event(scan,anchor,GroupStatus::Registered,"First group fixes the global camera frame");
-        scan.registeredCount=1;
-    } else {
-        const std::string reason="Global anchor unavailable or outside coordinate bounds"+
-            (anchor.failureReason.empty() ? std::string{} : ": "+anchor.failureReason);
-        event(scan,anchor,GroupStatus::Failed,reason);
-        anchor.failureReason=scan.events.back().reason;
-    }
-    if (observer) observer(scan);
-    for (std::size_t i=1;i<scan.groups.size();++i) {
+    for (std::size_t i=0;i<scan.groups.size();++i) {
         if (scan.groups[i].status!=GroupStatus::Pending) continue;
+        if (scan.registeredCount==0) {
+            auto& anchor=scan.groups[i];
+            if (coordinatesWithinBounds(anchor.localPoints,runtimeOptions.registration.quality.maxGlobalCoordinateMM)) {
+                anchor.global=RowTransform{};
+                event(scan,anchor,GroupStatus::Registered,"First valid group fixes the global camera frame");
+                scan.registeredCount=1;
+            } else {
+                anchor.failureReason="Global anchor outside coordinate bounds";
+                event(scan,anchor,GroupStatus::Failed,anchor.failureReason);
+            }
+            if (observer) observer(scan);
+            continue;
+        }
         if (!tryReferences(scan,i,false,"Scan-order registration",runtimeOptions,solver,observer)) continue;
         // Each new reliable reference may rescue multiple earlier Pending groups.
         // Each ordered pair is tried once; local clouds and reliable poses never change.
@@ -418,10 +418,10 @@ void registerScanGroup(ScanResult& scan, ScanGroup group, const ScanOptions& opt
     if (added.status == GroupStatus::Failed) {
         event(scan, added, GroupStatus::Failed, added.failureReason);
         if (observer) observer(scan);
-    } else if (index == 0) {
+    } else if (scan.registeredCount == 0) {
         if (coordinatesWithinBounds(added.localPoints, options.registration.quality.maxGlobalCoordinateMM)) {
             added.global = RowTransform{};
-            event(scan, added, GroupStatus::Registered, "First group fixes the global camera frame");
+            event(scan, added, GroupStatus::Registered, "First valid group fixes the global camera frame");
             ++scan.registeredCount;
         } else {
             added.failureReason = "Global anchor outside coordinate bounds";
@@ -591,7 +591,14 @@ std::vector<ScanResult> runScanSelfTests() {
             "Initial coarse export changes anchor or source local coordinates");
     auto invalidGroups=groups; invalidGroups[0].localPoints(0,0)=5001.0;
     auto invalid=registerScan(invalidGroups,options);
-    require(!invalid.complete && invalid.registeredCount==0 && invalid.attempts.empty(),"Invalid anchor used as a reference");
+    require(!invalid.complete && invalid.registeredCount==2 && invalid.groups[1].referenceId==0 &&
+        fusionGroupIds(invalid)==std::vector<int>({19,20}),"Failed first group prevented a later valid anchor");
+    ScanResult invalidIncremental;
+    for (const auto& group:invalidGroups) registerScanGroup(invalidIncremental,group,options);
+    finalizeIncrementalScan(invalidIncremental,options);
+    require(!invalidIncremental.complete && invalidIncremental.registeredCount==2 &&
+        invalidIncremental.groups[1].referenceId==0 && fusionGroupIds(invalidIncremental)==std::vector<int>({19,20}),
+        "Incremental scan could not recover from an invalid first group");
     return {std::move(recovered),std::move(unresolved),std::move(invalid)};
 }
 

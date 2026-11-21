@@ -158,6 +158,11 @@ int main(int argc,char* argv[]) {
         const auto merged=loadPlyPointCloud(exported+"/manual_merged.ply");
         check(merged.points.size()==24*8 && merged.hasColor && qGreen(merged.colors[0])==180,"full-resolution export and RGB");
         check(loadManualAlignmentProject(exported+"/alignment_project.json").alignedCount()==24,"exported engineering file");
+        for(const auto& format:{QStringLiteral("asc"),QStringLiteral("xyz"),QStringLiteral("pcd"),QStringLiteral("txt")}) {
+            const auto converted=exportManualAlignmentSession(session,temporary.path(),format);
+            const auto result=loadPointCloud(converted+QStringLiteral("/manual_merged.")+format);
+            check(result.points==merged.points && result.colors==merged.colors,"manual export format preserves aligned coordinates and colors");
+        }
         for (const auto& p : merged.points) {
             double nearest=1e9; for (const auto& c : cube) nearest=qMin(nearest,double((p-c).length()));
             check(nearest<2e-4,"merged result shares a single frame");

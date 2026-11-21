@@ -50,7 +50,7 @@ private:
     bool fitted_ = false, busy_ = false;
     int moving_ = -1, reference_ = -1;
     QListWidget* clouds_ = nullptr;
-    QComboBox *movingCombo_ = nullptr, *referenceCombo_ = nullptr;
+    QComboBox *movingCombo_ = nullptr, *referenceCombo_ = nullptr, *exportFormat_ = nullptr;
     PointCloudViewer *sourceView_ = nullptr, *referenceView_ = nullptr, *resultView_ = nullptr;
     QTableWidget* pairsTable_ = nullptr;
     QTabWidget* views_ = nullptr;

@@ -51,6 +51,11 @@ PointCloudPreviewDialog::PointCloudPreviewDialog(QWidget* parent, bool embedded)
     groupCombo_->hide();
     ui_->rootLayout->insertWidget(1, groupCombo_);
     loadWatcher_ = new QFutureWatcher<PointCloudLoadResult>(this);
+    exportWatcher_=new QFutureWatcher<QString>(this);
+    connect(ui_->exportPointCloudButton,&QPushButton::clicked,this,&PointCloudPreviewDialog::exportPointCloud);
+    connect(exportWatcher_,&QFutureWatcher<QString>::finished,this,[this] {
+        loadMessage_=exportWatcher_->result(); updateControlSummary();
+    });
     connect(groupCombo_, &QComboBox::currentIndexChanged, this, [this] {
         QSet<int> visible;
         const int group = groupCombo_->currentData().toInt();
@@ -174,7 +179,7 @@ void PointCloudPreviewDialog::refreshPointCloud(const QString& path) {
 
 void PointCloudPreviewDialog::choosePointCloud() {
     const auto path = QFileDialog::getOpenFileName(this, QStringLiteral("打开点云文件"),
-        ui_->filePathEdit->text(), QStringLiteral("PLY 点云 (*.ply);;所有文件 (*.*)"));
+        ui_->filePathEdit->text(), pointCloudOpenFilter());
     if (!path.isEmpty()) openPointCloud(path);
 }
 
@@ -198,7 +203,7 @@ void PointCloudPreviewDialog::updateFileInfo(const QString& path) {
     loadingPath_ = path;
     queuedPath_.clear();
     ui_->openFileButton->setEnabled(false);
-    ui_->fileInfoLabel->setText(QStringLiteral("正在使用 PCL 加载：%1").arg(info.fileName()));
+    ui_->fileInfoLabel->setText(QStringLiteral("正在加载点云：%1").arg(info.fileName()));
     loadMessage_ = QStringLiteral("正在加载点云文件");
     viewer_->setGroups({});
     updateControlSummary();
@@ -206,7 +211,7 @@ void PointCloudPreviewDialog::updateFileInfo(const QString& path) {
         PointCloudLoadResult result;
         try { result = loadPointCloudPreview(path); }
         catch (const std::exception& error) { result.error = QString::fromUtf8(error.what()); }
-        catch (...) { result.error = QStringLiteral("Unknown PLY loading error"); }
+        catch (...) { result.error = QStringLiteral("Unknown point cloud loading error"); }
         return result;
     }));
 }
@@ -243,8 +248,8 @@ void PointCloudPreviewDialog::finishPointCloudLoad() {
             .arg(info.size() / 1024.0, 0, 'f', 1));
     } catch (const std::exception& error) {
         viewer_->setGroups({});
-        loadMessage_ = QStringLiteral("PLY 加载失败");
-        ui_->fileInfoLabel->setText(QStringLiteral("PLY 加载失败：%1")
+        loadMessage_ = QStringLiteral("点云加载失败");
+        ui_->fileInfoLabel->setText(QStringLiteral("点云加载失败：%1")
             .arg(QString::fromUtf8(error.what())));
     }
     applyViewerControls();
@@ -265,6 +270,7 @@ void PointCloudPreviewDialog::updateControlSummary() {
     const auto axes = ui_->showAxesCheck->isChecked() ? QStringLiteral("坐标轴开") : QStringLiteral("坐标轴关");
     const auto points = viewer_ ? viewer_->visiblePointCount() : 0;
     ui_->saveScreenshotButton->setEnabled(points > 0 && viewer_->renderingReady());
+    ui_->exportPointCloudButton->setEnabled(points>0 && !loadWatcher_->isRunning() && !exportWatcher_->isRunning());
     const auto renderError = viewer_->renderingError();
     if (!renderError.isEmpty()) {
         ui_->viewerHelpLabel->setText(QStringLiteral("OpenGL 初始化失败：%1").arg(renderError));
@@ -274,6 +280,22 @@ void PointCloudPreviewDialog::updateControlSummary() {
         "%1  |  点数：%2  |  %3  |  着色：%4  |  点大小：%5\n左键：选择区域 | Ctrl + 左键：取消选择 | Del：删除选区 | %6")
         .arg(loadMessage_).arg(points).arg(axes).arg(mode)
         .arg(ui_->pointSizeSlider->value()).arg(PointCloudViewer::navigationHelp()));
+}
+
+void PointCloudPreviewDialog::exportPointCloud() {
+    if(exportWatcher_->isRunning()) return;
+    QString selected;
+    auto path=QFileDialog::getSaveFileName(this,QStringLiteral("导出当前可见点云"),QStringLiteral("point_cloud_export"),pointCloudSaveFilter(),&selected,QFileDialog::DontConfirmOverwrite);
+    if(path.isEmpty()) return;
+    path=pointCloudExportPath(path,selected);
+    if(QFileInfo::exists(path)) { loadMessage_=QStringLiteral("文件已存在，请选择新的文件名。"); updateControlSummary(); return; }
+    const auto cloud=viewer_->visibleCloud();
+    loadMessage_=QStringLiteral("正在导出点云…");
+    exportWatcher_->setFuture(QtConcurrent::run([path,cloud] {
+        try { savePointCloudNewFile(path,cloud); return QStringLiteral("已导出点云：")+path; }
+        catch(const std::exception& error) { return QStringLiteral("点云导出失败：")+QString::fromUtf8(error.what()); }
+    }));
+    updateControlSummary();
 }
 
 void PointCloudPreviewDialog::saveScreenshot() {

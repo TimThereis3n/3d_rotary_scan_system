@@ -9,6 +9,7 @@
 #include <QDataStream>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QFileDialog>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -17,6 +18,7 @@
 #include <QSlider>
 #include <QTemporaryDir>
 #include <QThread>
+#include <QTimer>
 
 #include <cmath>
 #include <functional>
@@ -121,6 +123,7 @@ int main(int argc, char* argv[]) {
             QJsonDocument(QJsonObject{{"groups",QJsonArray{group}}}).toJson());
 
         if (render) {
+            QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
             PointCloudPreviewDialog dialog;
             dialog.setAttribute(Qt::WA_DontShowOnScreen);
             auto* viewer = dialog.findChild<PointCloudViewer*>(QStringLiteral("pointCloudViewer"));
@@ -140,6 +143,18 @@ int main(int argc, char* argv[]) {
             groups->setCurrentIndex(2);
             check(viewer->visiblePointCount() == 3, "all groups excludes merged duplicate");
             groups->setCurrentIndex(0);
+            const auto exported=temp.filePath(QStringLiteral("visible.xyz"));
+            QTimer::singleShot(0,[&] {
+                auto* picker=qobject_cast<QFileDialog*>(QApplication::activeModalWidget());
+                check(picker!=nullptr,"point cloud export opens a file picker");
+                picker->selectNameFilter(QStringLiteral("XYZ 点云 (*.xyz)")); picker->selectFile(exported);
+                QMetaObject::invokeMethod(picker,"accept",Qt::QueuedConnection);
+            });
+            auto* exportCloud=dialog.findChild<QPushButton*>(QStringLiteral("exportPointCloudButton"));
+            check(exportCloud && exportCloud->isEnabled(),"unedited point cloud can be exported");
+            exportCloud->click(); waitFor([&] { return QFileInfo::exists(exported) && exportCloud->isEnabled(); });
+            const auto roundTrip=loadPointCloud(exported);
+            check(roundTrip.points==cloud.points && roundTrip.colors==cloud.colors,"GUI XYZ export preserves full visible original data and excludes hidden groups");
             colors->setCurrentIndex(1);
             check(viewer->colorMode() == 2, "original RGB control mapping");
             axes->setChecked(false);
@@ -157,6 +172,7 @@ int main(int argc, char* argv[]) {
             check(coloredPixels > 30, "framebuffer contains rendered RGB points");
             const auto screenshot = argc > 2 ? QString::fromLocal8Bit(argv[2]) : temp.filePath("preview.png");
             check(frame.save(screenshot), "save rendered framebuffer");
+            check(dialog.grab().save(QFileInfo(screenshot).absolutePath()+QStringLiteral("/point-cloud-formats-layout.png")),"save point cloud toolbar layout");
             PointCloudGroupData deviationCloud;
             deviationCloud.points = {{-5, 0, -0.1f}, {0, 0, 0}, {5, 0, 0.1f}};
             viewer->setGroups({deviationCloud});

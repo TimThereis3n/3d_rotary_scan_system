@@ -1,5 +1,6 @@
 #include "measurement_page.h"
 #include "cloud_cleanup.h"
+#include "point_cloud_formats.h"
 #include "point_cloud_preview.h"
 #include "point_cloud_viewer.h"
 
@@ -274,7 +275,7 @@ MeasurementPage::MeasurementPage(PointCloudPreviewDialog* preview) : QWidget(pre
     clear_ = new QPushButton(QStringLiteral("清空选点"), this);
     copy_ = new QPushButton(QStringLiteral("复制结果"), this);
     copy_->setObjectName(QStringLiteral("measurementCopyButton"));
-    saveEdited_ = new QPushButton(QStringLiteral("另存编辑后 PLY…"), this);
+    saveEdited_ = new QPushButton(QStringLiteral("另存编辑后点云…"), this);
     saveEdited_->setObjectName(QStringLiteral("pointCloudSaveEditedButton"));
     export_ = new QPushButton(QStringLiteral("导出拟合 CSV…"), this);
     export_->setObjectName(QStringLiteral("measurementExportButton"));
@@ -410,11 +411,12 @@ void MeasurementPage::fitCloud() {
 void MeasurementPage::saveEditedCloud() {
     const auto cloud = preview_->viewer()->editedVisibleCloud();
     if (cloud.points.isEmpty()) return;
+    QString selected;
     auto path = QFileDialog::getSaveFileName(this, QStringLiteral("另存编辑后点云"),
-        QStringLiteral("point_cloud_edited.ply"), QStringLiteral("PLY 点云 (*.ply)"),
-        nullptr, QFileDialog::DontConfirmOverwrite);
+        QStringLiteral("point_cloud_edited"), pointCloudSaveFilter(),
+        &selected, QFileDialog::DontConfirmOverwrite);
     if (path.isEmpty()) return;
-    if (!path.endsWith(QStringLiteral(".ply"), Qt::CaseInsensitive)) path += QStringLiteral(".ply");
+    path=pointCloudExportPath(path,selected);
     if (QFileInfo::exists(path)) {
         result_->setText(QStringLiteral("文件已存在，请选择新的文件名。"));
         return;
@@ -641,7 +643,7 @@ void MeasurementPage::updateResult() {
             if (deleting) {
                 result_->setText(viewer->hasSingleVisibleGroup()
                     ? QStringLiteral("选点后按 Del 删除。关闭“框选区域”后，左键选择单点。")
-                    : QStringLiteral("请打开 PLY 或切换到单个点云组后删点。"));
+                    : QStringLiteral("请打开点云或切换到单个点云组后删点。"));
             } else {
                 result_->setText(fitCount >= minimumFitPoints
                     ? (selectedScope ? QStringLiteral("拟合当前选中的全部点。") : QStringLiteral("拟合当前显示点云组中的全部点。"))

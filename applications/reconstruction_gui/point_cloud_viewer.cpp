@@ -480,6 +480,19 @@ PointCloudGroupData PointCloudViewer::editedVisibleCloud() const {
     return canUndoPointRemoval() ? groups_[*visibleGroups_.cbegin()] : PointCloudGroupData{};
 }
 
+PointCloudGroupData PointCloudViewer::visibleCloud() const {
+    PointCloudGroupData cloud; cloud.name=QStringLiteral("可见点云");
+    for(int i=0;i<groups_.size();++i) if(visibleGroups_.contains(i)) cloud.hasColor|=groups_[i].hasColor;
+    cloud.points.reserve(visiblePointCount());
+    if(cloud.hasColor) cloud.colors.reserve(visiblePointCount());
+    for(int i=0;i<groups_.size();++i) if(visibleGroups_.contains(i)) {
+        const auto& group=groups_[i]; cloud.points+=group.points;
+        if(cloud.hasColor) for(qsizetype j=0;j<group.points.size();++j)
+            cloud.colors.push_back(group.hasColor ? group.colors[j] : qRgb(180,190,200));
+    }
+    return cloud;
+}
+
 void PointCloudViewer::undoPointRemoval() {
     if (!canUndoPointRemoval()) return;
     const int groupIndex = *visibleGroups_.cbegin();

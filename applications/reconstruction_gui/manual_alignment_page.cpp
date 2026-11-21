@@ -35,13 +35,17 @@ ManualAlignmentPage::ManualAlignmentPage(QWidget* parent) : QWidget(parent) {
     setObjectName(QStringLiteral("manualAlignmentPage"));
     auto* root=new QVBoxLayout(this);
     auto* instructions=new QLabel(QStringLiteral(
-        "规则物体手动对齐：导入多组 PLY → 选择参考和待对齐组 → 按同一编号选择对应点 → 计算并预览 → 确认本组。\n"
+        "规则物体手动对齐：导入多组点云 → 选择参考和待对齐组 → 按同一编号选择对应点 → 计算并预览 → 确认本组。\n"
         "左键选点；%1。至少 3 对不共线点，建议分散选择 4～6 对。参考固定，待对齐组移动。").arg(PointCloudViewer::navigationHelp()));
     instructions->setWordWrap(true); root->addWidget(instructions);
     auto* toolbar=new QHBoxLayout;
-    import_=button(QStringLiteral("添加多组 PLY…"),"manualImportButton",toolbar);
+    import_=button(QStringLiteral("添加多组点云…"),"manualImportButton",toolbar);
     restore_=button(QStringLiteral("打开对齐工程…"),"manualRestoreButton",toolbar);
     save_=button(QStringLiteral("保存对齐工程…"),"manualSaveButton",toolbar);
+    exportFormat_=new QComboBox(this); exportFormat_->setObjectName(QStringLiteral("manualExportFormat"));
+    exportFormat_->setToolTip(QStringLiteral("导出点云格式"));
+    for(const auto& format:pointCloudFormats()) exportFormat_->addItem(format.toUpper(),format);
+    toolbar->addWidget(exportFormat_);
     export_=button(QStringLiteral("导出已确认点云…"),"manualExportButton",toolbar);
     toolbar->addStretch(); root->addLayout(toolbar);
     progress_=new QLabel; progress_->setObjectName("manualProgress"); root->addWidget(progress_);
@@ -169,7 +173,7 @@ ManualAlignmentPage::ManualAlignmentPage(QWidget* parent) : QWidget(parent) {
     connect(colors,&QComboBox::currentIndexChanged,this,[this](int index) {
         for (auto* v : {sourceView_,referenceView_}) v->setColorMode(index==0 ? 0 : index==1 ? 2 : 3);
     });
-    rebuildCloudControls(); setMessage(QStringLiteral("可一次选择 24 组或更多 PLY；建议使用逐组粗配准点云或局部后处理点云。保存工程记录已确认组，未确认点对不保存。"));
+    rebuildCloudControls(); setMessage(QStringLiteral("可一次选择 24 组或更多点云；建议使用逐组粗配准点云或局部后处理点云。保存工程记录已确认组，未确认点对不保存。"));
 }
 
 ManualAlignmentPage::~ManualAlignmentPage() { watcher_->waitForFinished(); }
@@ -177,7 +181,7 @@ void ManualAlignmentPage::setMessage(const QString& message, bool error) {
     status_->setText(message); status_->setStyleSheet(error ? QStringLiteral("color:#b3261e") : QString());
 }
 void ManualAlignmentPage::chooseClouds() {
-    auto paths=QFileDialog::getOpenFileNames(this,QStringLiteral("选择多组点云（Ctrl / Shift 多选）"),{},QStringLiteral("PLY 点云 (*.ply)"));
+    auto paths=QFileDialog::getOpenFileNames(this,QStringLiteral("选择多组点云（Ctrl / Shift 多选）"),{},pointCloudOpenFilter());
     if (!paths.isEmpty()) {
         QCollator collator; collator.setNumericMode(true);
         std::sort(paths.begin(),paths.end(),[&](const QString& a,const QString& b) { return collator.compare(a,b)<0; });
@@ -218,7 +222,7 @@ void ManualAlignmentPage::openProject(const QString& path) {
 }
 void ManualAlignmentPage::saveProject(const QString& path) {
     if (busy_) return;
-    try { saveManualAlignmentProject(session_,path); setMessage(QStringLiteral("已保存 %1/%2 组进度：%3；未确认的点对不保存，请保留原始 PLY。")
+    try { saveManualAlignmentProject(session_,path); setMessage(QStringLiteral("已保存 %1/%2 组进度：%3；未确认的点对不保存，请保留原始点云。")
         .arg(session_.alignedCount()).arg(session_.clouds.size()).arg(path)); }
     catch (const std::exception& e) { setMessage(QString::fromUtf8(e.what()),true); }
 }
@@ -226,10 +230,11 @@ void ManualAlignmentPage::exportAligned(const QString& parent) {
     if (busy_ || session_.alignedCount()<2) return;
     busy_=true; updateButtons(); setMessage(QStringLiteral("正在导出已确认组、合并点云和对齐工程…"));
     const auto current=session_;
-    watcher_->setFuture(QtConcurrent::run([current,parent] {
+    const auto format=exportFormat_->currentData().toString();
+    watcher_->setFuture(QtConcurrent::run([current,parent,format] {
         ManualAlignmentWork work;
         try { work.message=QStringLiteral("已导出 %1/%2 组：%3。合并文件仅叠加已确认点云，未做体素融合或网格化。")
-            .arg(current.alignedCount()).arg(current.clouds.size()).arg(exportManualAlignmentSession(current,parent)); }
+            .arg(current.alignedCount()).arg(current.clouds.size()).arg(exportManualAlignmentSession(current,parent,format)); }
         catch (const std::exception& e) { work.error=QString::fromUtf8(e.what()); }
         return work;
     }));

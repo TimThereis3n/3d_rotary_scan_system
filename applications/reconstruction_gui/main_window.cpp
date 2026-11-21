@@ -8,6 +8,7 @@
 #include "manual_alignment_page.h"
 #include "led_current_dialog.h"
 #include "task_paths.h"
+#include "mobile_connection_dialog.h"
 
 #include <QAbstractItemView>
 #include <QAbstractSpinBox>
@@ -23,6 +24,8 @@
 #include <QEvent>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QFutureWatcher>
 #include <QtConcurrent/QtConcurrentRun>
 #include <QFrame>
@@ -51,6 +54,7 @@
 #include <QTableWidget>
 #include <QTableWidgetItem>
 #include <QTimer>
+#include <QToolButton>
 #include <QTextCursor>
 #include <QUrl>
 #include <QUuid>
@@ -153,9 +157,16 @@ ui_->setupUi(this);
     pointCloudPreview_->setObjectName(QStringLiteral("pointCloudPreviewPage"));
     ui_->mainPages->addTab(pointCloudPreview_, QStringLiteral("点云预览"));
     meshPage_ = new MeshPage(ui_->mainPages);
+    connect(meshPage_, &MeshPage::publicationStateChanged, this, &MainWindow::updateMobilePublication);
     // Escape Qt's mnemonic marker so the tab displays one literal ampersand.
     ui_->mainPages->addTab(meshPage_, QStringLiteral("网格化&&填充"));
     ui_->mainPages->addTab(new ManualAlignmentPage(ui_->mainPages), QStringLiteral("手动特征对齐"));
+    mobileDialog_ = new MobileConnectionDialog(ui_->mainPages);
+    mobileDialog_->setCloudConverter([](const QString& source,const QString& destination) {
+        savePointCloud(destination,loadPointCloud(source));
+    });
+    ui_->mainPages->addTab(mobileDialog_, QStringLiteral("数据发布"));
+    updateMobilePublication();
     measurementPage_ = new MeasurementPage(pointCloudPreview_);
     pointCloudPreview_->setToolPanel(measurementPage_);
     ledCurrentDialog_ = new LedCurrentDialog(this);
@@ -276,6 +287,9 @@ ui_->setupUi(this);
     }
 
     connectTaskBackend();
+    auto* mobileProgressTimer=new QTimer(this);
+    connect(mobileProgressTimer,&QTimer::timeout,this,&MainWindow::updateMobileProgress);
+    mobileProgressTimer->start(1000); updateMobileProgress();
     connect(ui_->captureGroupButton, &QPushButton::clicked, this,
         [this] { startTask(TaskKind::CaptureSingleGroup); });
     connect(ui_->rotaryCaptureButton, &QPushButton::clicked, this,
@@ -307,13 +321,22 @@ ui_->setupUi(this);
     });
     connect(ui_->actionExit, &QAction::triggered, this, &QWidget::close);
     connect(ui_->actionClearLog, &QAction::triggered, ui_->terminalOutput, &QPlainTextEdit::clear);
+    auto* mobileAction = ui_->menuTools->addAction(QStringLiteral("连接手机"));
+    connect(mobileAction, &QAction::triggered, this, [this] {
+        updateMobilePublication();
+        ui_->mainPages->setCurrentWidget(mobileDialog_);
+    });
+    auto* mobileButton = new QToolButton(ui_->menubar);
+    mobileButton->setObjectName(QStringLiteral("mobileConnectionButton"));
+    mobileButton->setDefaultAction(mobileAction);
+    ui_->menubar->setCornerWidget(mobileButton, Qt::TopRightCorner);
     connect(ui_->actionAbout, &QAction::triggered, this, [this] {
         QMessageBox::information(this, QStringLiteral("关于"),
             QStringLiteral("Structured Light 3D Scanner\n结构光三维扫描工作台\nQt Widgets 界面初稿"));
     });
     connect(ui_->actionOpenPointCloud, &QAction::triggered, this, [this] {
         const auto file = QFileDialog::getOpenFileName(this, QStringLiteral("打开点云"),
-            preferredPointCloudDirectory(ui_), QStringLiteral("PLY 点云 (*.ply);;所有文件 (*.*)"));
+            preferredPointCloudDirectory(ui_), pointCloudOpenFilter());
         if (!file.isEmpty()) showPointCloudPreview(file);
     });
     connect(ui_->armTiltOffsetSpin, &QSpinBox::valueChanged, this,
@@ -544,14 +567,14 @@ void MainWindow::buildParameterPage() {
     reconstructionGrid->addWidget(parameterAutoCleanupCheck_, 9, 0, 1, 5);
     parameterEmptyReferenceEdit_ = new QLineEdit(content);
     parameterEmptyReferenceEdit_->setObjectName(QStringLiteral("parameterEmptyReferenceEdit"));
-    parameterEmptyReferenceEdit_->setPlaceholderText(QStringLiteral("可选，同坐标与转台姿态的 PLY"));
-    auto* chooseReference = new QPushButton(QStringLiteral("选择 PLY"), content);
+    parameterEmptyReferenceEdit_->setPlaceholderText(QStringLiteral("可选，同坐标与转台姿态的点云"));
+    auto* chooseReference = new QPushButton(QStringLiteral("选择点云"), content);
     reconstructionGrid->addWidget(new QLabel(QStringLiteral("单视角空台参考"), content), 10, 0);
     reconstructionGrid->addWidget(parameterEmptyReferenceEdit_, 10, 1, 1, 3);
     reconstructionGrid->addWidget(chooseReference, 10, 4);
     connect(chooseReference, &QPushButton::clicked, this, [this] {
         const auto path = QFileDialog::getOpenFileName(this, QStringLiteral("选择单视角空台参考"),
-            parameterEmptyReferenceEdit_->text(), QStringLiteral("PLY 点云 (*.ply)"));
+            parameterEmptyReferenceEdit_->text(), pointCloudOpenFilter());
         if (!path.isEmpty()) parameterEmptyReferenceEdit_->setText(path);
     });
     reconstructionGrid->addWidget(reconstructionWriteButton, 11, 0, 1, 5);
@@ -1166,8 +1189,51 @@ const QString tiltOffset = QString::number(parameterArmTiltOffsetSpin_->value())
     }
 
     taskKind_ = task;
+    if (task != TaskKind::Demo) {
+        latestPublishCloud_.clear();
+        latestPublishStarted_ = QDateTime::currentMSecsSinceEpoch();
+        meshPage_->invalidateLatestPublication();
+        updateMobilePublication();
+    }
     taskPhase_ = phase;
     taskName_ = label;
+    hostProgress_.begin(label,phase==TaskPhase::Capturing || usesHardware ? QStringLiteral("capturing") : QStringLiteral("reconstructing"));
+    resetStageProgressTracking();
+    switch (task) {
+    case TaskKind::CaptureSingleGroup:
+        captureTotal_ = 1;
+        break;
+    case TaskKind::CaptureRotary:
+    case TaskKind::Demo:
+        captureTotal_ = groupCount;
+        break;
+    case TaskKind::RebuildSingleGroup:
+        reconstructTotal_ = 1;
+        break;
+    case TaskKind::RebuildRotary:
+        reconstructTotal_ = groupCount;
+        registerTotal_ = groupCount;
+        break;
+    case TaskKind::CaptureAndRebuildSingle:
+        captureTotal_ = 1;
+        reconstructTotal_ = 1;
+        break;
+    case TaskKind::CaptureAndRebuildRotary:
+        captureTotal_ = groupCount;
+        reconstructTotal_ = groupCount;
+        registerTotal_ = groupCount;
+        break;
+    case TaskKind::None:
+        break;
+    }
+    hostProgress_.configureStages(captureTotal_, reconstructTotal_, registerTotal_);
+    if (task == TaskKind::CaptureSingleGroup || task == TaskKind::CaptureAndRebuildSingle) {
+        captureCurrentGroup_ = 1;
+        hostProgress_.updateStage(HostProgress::Stage::Capturing, QStringLiteral("running"), 0, 1, 1);
+    } else if (task == TaskKind::RebuildSingleGroup) {
+        reconstructCurrentGroup_ = 1;
+        hostProgress_.updateStage(HostProgress::Stage::Reconstructing, QStringLiteral("running"), 0, 1, 1);
+    }
     taskProgram_ = program;
     taskArguments_ = arguments;
     taskInputDirectory_ = input;
@@ -1187,6 +1253,8 @@ const QString tiltOffset = QString::number(parameterArmTiltOffsetSpin_->value())
     currentProgressTotal_ = groupCount;
     reconstructedCount_ = 0;
     ui_->taskProgressBar->setRange(0, groupCount > 0 ? groupCount : 0);
+    hostProgress_.updateCounts(0,groupCount,0);
+    updateMobileProgress();
     ui_->taskProgressBar->setValue(0);
     ui_->taskProgressBar->setFormat(groupCount > 0 ? QStringLiteral("0 / %1").arg(groupCount)
                                                    : QStringLiteral("运行中"));
@@ -1232,6 +1300,8 @@ void MainWindow::waitForHardwareRelease(int attemptsLeft) {
         pendingTaskStart_ = false;
         taskSingleCaptureStorage_.reset();
         appendLog(QStringLiteral("等待设备断开超时，任务未启动。请检查设备操作状态。"));
+        hostProgress_.finish(QStringLiteral("failed"),QStringLiteral("设备释放超时，任务未启动")); updateMobileProgress();
+        resetStageProgressTracking();
         taskKind_ = TaskKind::None;
         taskPhase_ = TaskPhase::None;
         taskUsesHardware_ = false;
@@ -1248,6 +1318,7 @@ void MainWindow::launchTaskProcess(const QString& program, const QStringList& ar
     if (!taskProcess_) return;
     taskPhase_ = phase;
     processStdoutBuffer_.clear();
+    if(phase==TaskPhase::Reconstructing) hostProgress_.setStage(QStringLiteral("reconstructing"));
     processStderrBuffer_.clear();
     taskProcess_->setProgram(program);
     taskProcess_->setArguments(arguments);
@@ -1303,12 +1374,20 @@ void MainWindow::consumeTaskOutput(bool standardError) {
                 finishGroupTiming(currentProgressGroup_);
             currentProgressGroup_ = match.captured(1).toInt();
             currentProgressTotal_ = match.captured(2).toInt();
+            hostProgress_.setStage(QStringLiteral("reconstructing"));
             const QRegularExpression idPattern(QStringLiteral("group_(\\d+)"));
             const auto idMatch = idPattern.match(match.captured(3));
+            int groupNumber = currentProgressGroup_;
             if (idMatch.hasMatch()) {
-                const int group = idMatch.captured(1).toInt();
-                updateGroupStatus(group, 2, QStringLiteral("重建中"));
-                if (!groupStartTimes_.contains(group)) groupStartTimes_.insert(group, QDateTime::currentMSecsSinceEpoch());
+                groupNumber = idMatch.captured(1).toInt();
+                updateGroupStatus(groupNumber, 2, QStringLiteral("重建中"));
+                if (!groupStartTimes_.contains(groupNumber)) groupStartTimes_.insert(groupNumber, QDateTime::currentMSecsSinceEpoch());
+            }
+            if (reconstructTotal_ > 0) {
+                reconstructTotal_ = currentProgressTotal_;
+                reconstructCurrentGroup_ = groupNumber;
+                hostProgress_.updateStage(HostProgress::Stage::Reconstructing, QStringLiteral("running"),
+                    int(reconstructedDoneGroups_.size()), reconstructTotal_, reconstructCurrentGroup_);
             }
             ui_->taskProgressBar->setRange(0, currentProgressTotal_);
             ui_->taskProgressBar->setValue(currentProgressGroup_ - 1);
@@ -1317,58 +1396,214 @@ void MainWindow::consumeTaskOutput(bool standardError) {
             ui_->queueStatusLabel->setText(QStringLiteral("队列：处理中 | 正在处理 %1 / %2 组")
                 .arg(currentProgressGroup_).arg(currentProgressTotal_));
         }
+        static const QRegularExpression fullScanSkipPattern(
+            QStringLiteral("^\\[Scan\\]\\s+group_(\\d+):\\s+Skipped;"));
+        match = fullScanSkipPattern.match(normalized);
+        if (match.hasMatch()) {
+            const int group = match.captured(1).toInt();
+            skippedStageGroups_.insert(group);
+            if (reconstructTotal_ > 0) {
+                reconstructedDoneGroups_.insert(group);
+                hostProgress_.updateStage(HostProgress::Stage::Reconstructing, QStringLiteral("running"),
+                    int(reconstructedDoneGroups_.size()), reconstructTotal_, reconstructCurrentGroup_);
+            }
+        }
+        static const QRegularExpression singleFrameDonePattern(
+            QStringLiteral("^Single-frame reconstruction complete:"));
+        if (singleFrameDonePattern.match(normalized).hasMatch() && reconstructTotal_ > 0) {
+            reconstructedDoneGroups_.insert(1);
+            reconstructStageDone_ = true;
+            reconstructCurrentGroup_ = 1;
+            hostProgress_.updateStage(HostProgress::Stage::Reconstructing, QStringLiteral("completed"), 1, 1, 1);
+        }
 
         static const QRegularExpression incrementalRegistrationPattern(
             QStringLiteral("Incremental state group_(\\d+): .* -> (Registered|Failed|Pending)"));
         match = incrementalRegistrationPattern.match(normalized);
         if (match.hasMatch()) {
+            const int group = match.captured(1).toInt();
             const QString state = match.captured(2);
-            updateGroupStatus(match.captured(1).toInt(), 3,
+            updateGroupStatus(group, 3,
                 state == QStringLiteral("Registered") ? QStringLiteral("增量已配准") :
                 state == QStringLiteral("Pending") ? QStringLiteral("待回溯") : QStringLiteral("增量失败"));
+            if (registerTotal_ > 0) {
+                registerCurrentGroup_ = group;
+                if (state == QStringLiteral("Registered")) registeredDoneGroups_.insert(group);
+                hostProgress_.updateStage(HostProgress::Stage::Registering, QStringLiteral("running"),
+                    registeredEffectiveCount(), registerTotal_, registerCurrentGroup_);
+            }
         }
         if (normalized.contains(QStringLiteral("[Incremental ICP] enabled after"))) {
             ui_->queueStatusLabel->setText(QStringLiteral("队列：采集、重建和增量配准并行运行"));
+            if (registerTotal_ > 0) {
+                hostProgress_.updateStage(HostProgress::Stage::Registering, QStringLiteral("running"),
+                    registeredEffectiveCount(), registerTotal_, registerCurrentGroup_);
+            }
+        }
+        static const QRegularExpression incrementalAttemptPattern(
+            QStringLiteral("^\\[Incremental ICP\\]\\s+(?:Register|Backtrack)\\s+(\\d+)\\s*->\\s*(\\d+):"));
+        match = incrementalAttemptPattern.match(normalized);
+        if (match.hasMatch() && registerTotal_ > 0) {
+            registerCurrentGroup_ = match.captured(1).toInt();
+            hostProgress_.updateStage(HostProgress::Stage::Registering, QStringLiteral("running"),
+                registeredEffectiveCount(), registerTotal_, registerCurrentGroup_);
+        }
+        static const QRegularExpression incrementalSkipPattern(
+            QStringLiteral("^\\[Incremental ICP\\]\\s+group_(\\d+)\\s+skipped;"));
+        match = incrementalSkipPattern.match(normalized);
+        if (match.hasMatch() && registerTotal_ > 0) {
+            skippedStageGroups_.insert(match.captured(1).toInt());
+            hostProgress_.updateStage(HostProgress::Stage::Registering, QStringLiteral("running"),
+                registeredEffectiveCount(), registerTotal_, registerCurrentGroup_);
         }
         static const QRegularExpression incrementalProgressPattern(
             QStringLiteral("\\[Incremental ICP\\] processed (\\d+)/(\\d+), registered (\\d+), pending (\\d+)"));
         match = incrementalProgressPattern.match(normalized);
         if (match.hasMatch()) {
+            hostProgress_.setStage(QStringLiteral("registering"));
             ui_->queueStatusLabel->setText(QStringLiteral("队列：增量配准 | 已处理 %1 / %2 组，已配准 %3，待回溯 %4")
                 .arg(match.captured(1), match.captured(2), match.captured(3), match.captured(4)));
+            if (registerTotal_ > 0) {
+                const int total = match.captured(2).toInt();
+                const int registered = match.captured(3).toInt();
+                if (total > 0) registerTotal_ = total;
+                const int count = qMin(registerTotal_, qMax(registeredEffectiveCount(), registered + int(skippedStageGroups_.size())));
+                hostProgress_.updateStage(HostProgress::Stage::Registering, QStringLiteral("running"),
+                    count, registerTotal_, registerCurrentGroup_);
+            }
         }
-        if (normalized.contains(QStringLiteral("incremental ICP was unavailable")))
+        if (normalized.contains(QStringLiteral("incremental ICP was unavailable"))) {
+            hostProgress_.setStage(QStringLiteral("registering"));
             ui_->queueStatusLabel->setText(QStringLiteral("队列：采集与重建已结束 | 正在配准融合"));
-        if (normalized.startsWith(QStringLiteral("[Pipeline] queue drained;")))
+            if (reconstructTotal_ > 0 && !reconstructStageDone_) {
+                reconstructStageDone_ = true;
+                hostProgress_.updateStage(HostProgress::Stage::Reconstructing, QStringLiteral("completed"),
+                    int(reconstructedDoneGroups_.size()), reconstructTotal_, reconstructCurrentGroup_);
+            }
+            if (registerTotal_ > 0) {
+                hostProgress_.updateStage(HostProgress::Stage::Registering, QStringLiteral("running"),
+                    registeredEffectiveCount(), registerTotal_, registerCurrentGroup_);
+            }
+        }
+        if (normalized.startsWith(QStringLiteral("[Pipeline] queue drained;"))) {
+            if (reconstructTotal_ > 0 && !reconstructStageDone_) {
+                reconstructStageDone_ = true;
+                hostProgress_.updateStage(HostProgress::Stage::Reconstructing, QStringLiteral("completed"),
+                    int(reconstructedDoneGroups_.size()), reconstructTotal_, reconstructCurrentGroup_);
+            }
+            if (registerTotal_ > 0 && !registerStageDone_) {
+                registerStageDone_ = true;
+                hostProgress_.updateStage(HostProgress::Stage::Registering, QStringLiteral("completed"),
+                    registeredEffectiveCount(), registerTotal_, registerCurrentGroup_);
+            }
+            hostProgress_.setStage(QStringLiteral("fusing"));
             ui_->queueStatusLabel->setText(QStringLiteral("队列：采集与重建已结束 | 正在最终融合"));
+        }
 
+        static const QRegularExpression offlineAttemptPattern(
+            QStringLiteral("^(?:Register|Backtrack)\\s+(\\d+)\\s*->\\s*(\\d+):"));
+        match = offlineAttemptPattern.match(normalized);
+        if (match.hasMatch()) {
+            if (reconstructTotal_ > 0 && !reconstructStageDone_) {
+                reconstructStageDone_ = true;
+                hostProgress_.updateStage(HostProgress::Stage::Reconstructing, QStringLiteral("completed"),
+                    int(reconstructedDoneGroups_.size()), reconstructTotal_, reconstructCurrentGroup_);
+            }
+            if (registerTotal_ > 0) {
+                registerCurrentGroup_ = match.captured(1).toInt();
+                hostProgress_.updateStage(HostProgress::Stage::Registering, QStringLiteral("running"),
+                    registeredEffectiveCount(), registerTotal_, registerCurrentGroup_);
+            }
+        }
         static const QRegularExpression registrationPattern(
-            QStringLiteral("State group_(\\d+): .* -> (Registered|Failed)"));
+            QStringLiteral("State group_(\\d+): .* -> (Registered|Failed|Pending)"));
         match = registrationPattern.match(normalized);
         if (match.hasMatch()) {
             const int group = match.captured(1).toInt();
-            const bool registered = match.captured(2) == QStringLiteral("Registered");
-            updateGroupStatus(group, 3, registered ? QStringLiteral("已配准") : QStringLiteral("失败"));
-            finishGroupTiming(group);
+            const QString state = match.captured(2);
+            if (reconstructTotal_ > 0 && !reconstructStageDone_) {
+                reconstructStageDone_ = true;
+                hostProgress_.updateStage(HostProgress::Stage::Reconstructing, QStringLiteral("completed"),
+                    int(reconstructedDoneGroups_.size()), reconstructTotal_, reconstructCurrentGroup_);
+            }
+            if (state == QStringLiteral("Registered") || state == QStringLiteral("Failed")) {
+                const bool registered = state == QStringLiteral("Registered");
+                hostProgress_.setStage(QStringLiteral("registering"));
+                updateGroupStatus(group, 3, registered ? QStringLiteral("已配准") : QStringLiteral("失败"));
+                finishGroupTiming(group);
+            }
+            if (registerTotal_ > 0) {
+                registerCurrentGroup_ = group;
+                if (state == QStringLiteral("Registered")) registeredDoneGroups_.insert(group);
+                hostProgress_.updateStage(HostProgress::Stage::Registering, QStringLiteral("running"),
+                    registeredEffectiveCount(), registerTotal_, registerCurrentGroup_);
+            }
         }
-        if (normalized.contains(QStringLiteral("local/ICP points:")) && currentProgressGroup_ > 0)
+        if (normalized.contains(QStringLiteral("local/ICP points:")) && currentProgressGroup_ > 0) {
             finishGroupTiming(currentProgressGroup_);
+            if (reconstructTotal_ > 0 && reconstructCurrentGroup_ > 0 && !reconstructStageDone_) {
+                reconstructedDoneGroups_.insert(reconstructCurrentGroup_);
+                hostProgress_.updateStage(HostProgress::Stage::Reconstructing, QStringLiteral("running"),
+                    int(reconstructedDoneGroups_.size()), reconstructTotal_, reconstructCurrentGroup_);
+            }
+        }
+        if (normalized.startsWith(QStringLiteral("[Incremental ICP] global pose refinement:")) ||
+            normalized.startsWith(QStringLiteral("Global pose refinement:")) ||
+            normalized.startsWith(QStringLiteral("Axis:")) ||
+            normalized.startsWith(QStringLiteral("Fusion input/final points:"))) {
+            if (registerTotal_ > 0 && !registerStageDone_) {
+                registerStageDone_ = true;
+                hostProgress_.updateStage(HostProgress::Stage::Registering, QStringLiteral("completed"),
+                    registeredEffectiveCount(), registerTotal_, registerCurrentGroup_);
+            }
+            hostProgress_.setStage(QStringLiteral("fusing"));
+        }
 
         static const QRegularExpression pipelinePattern(
-            QStringLiteral("^\\[Pipeline\\]\\s+(group_(\\d+)):\\s+(Queued|Reconstructing|Reconstructed|Failed|TimedOut|Cancelled)(?:;\\s*(.*))?$"));
+            QStringLiteral("^\\[Pipeline\\]\\s+(group_(\\d+)):\\s+(Queued|Reconstructing|Reconstructed|Failed|TimedOut|Cancelled|Skipped)(?:;\\s*(.*))?$"));
         match = pipelinePattern.match(normalized);
         if (match.hasMatch()) {
             const int group = match.captured(2).toInt();
             const QString state = match.captured(3);
-            if (state == QStringLiteral("Reconstructed")) {
+            if ((state == QStringLiteral("Queued") || state == QStringLiteral("Skipped")) &&
+                captureTotal_ > 0 && !captureStageDone_) {
+                capturedDoneGroups_.insert(group);
+                if (int(capturedDoneGroups_.size()) >= captureTotal_) captureStageDone_ = true;
+                hostProgress_.updateStage(HostProgress::Stage::Capturing,
+                    captureStageDone_ ? QStringLiteral("completed") : QStringLiteral("running"),
+                    int(capturedDoneGroups_.size()), captureTotal_, captureCurrentGroup_);
+            }
+            if (state == QStringLiteral("Skipped")) {
+                skippedStageGroups_.insert(group);
+                if (reconstructTotal_ > 0) {
+                    reconstructedDoneGroups_.insert(group);
+                    if (int(reconstructedDoneGroups_.size()) >= reconstructTotal_) reconstructStageDone_ = true;
+                    hostProgress_.updateStage(HostProgress::Stage::Reconstructing,
+                        reconstructStageDone_ ? QStringLiteral("completed") : QStringLiteral("running"),
+                        int(reconstructedDoneGroups_.size()), reconstructTotal_, reconstructCurrentGroup_);
+                }
+            } else if (state == QStringLiteral("Reconstructed")) {
                 updateGroupStatus(group, 2, QStringLiteral("已重建"));
                 finishGroupTiming(group);
-            }
-            else if (state == QStringLiteral("Failed") || state == QStringLiteral("TimedOut") || state == QStringLiteral("Cancelled")) {
+                if (reconstructTotal_ > 0) {
+                    reconstructedDoneGroups_.insert(group);
+                    if (int(reconstructedDoneGroups_.size()) >= reconstructTotal_) reconstructStageDone_ = true;
+                    hostProgress_.updateStage(HostProgress::Stage::Reconstructing,
+                        reconstructStageDone_ ? QStringLiteral("completed") : QStringLiteral("running"),
+                        int(reconstructedDoneGroups_.size()), reconstructTotal_, reconstructCurrentGroup_);
+                }
+            } else if (state == QStringLiteral("Failed") || state == QStringLiteral("TimedOut") || state == QStringLiteral("Cancelled")) {
                 updateGroupStatus(group, 2, QStringLiteral("失败"));
                 finishGroupTiming(group);
+            } else if (state == QStringLiteral("Reconstructing")) {
+                hostProgress_.setStage(QStringLiteral("reconstructing"));
+                updateGroupStatus(group, 2, QStringLiteral("重建中"));
+                if (reconstructTotal_ > 0) {
+                    reconstructCurrentGroup_ = group;
+                    hostProgress_.updateStage(HostProgress::Stage::Reconstructing, QStringLiteral("running"),
+                        int(reconstructedDoneGroups_.size()), reconstructTotal_, reconstructCurrentGroup_);
+                }
             }
-            else if (state == QStringLiteral("Reconstructing")) updateGroupStatus(group, 2, QStringLiteral("重建中"));
             if (taskExpectedGroupCount_ > 0 && state == QStringLiteral("Reconstructed")) {
                 reconstructedCount_ = qMin(taskExpectedGroupCount_, reconstructedCount_ + 1);
                 ui_->taskProgressBar->setRange(0, taskExpectedGroupCount_);
@@ -1382,6 +1617,7 @@ void MainWindow::consumeTaskOutput(bool standardError) {
         static const QRegularExpression capturePattern(QStringLiteral("===== group (\\d+) / (\\d+)"));
         match = capturePattern.match(normalized);
         if (match.hasMatch()) {
+            hostProgress_.setStage(QStringLiteral("capturing"));
             const int group = match.captured(1).toInt();
             const int count = match.captured(2).toInt();
             if (currentProgressGroup_ > 0 && currentProgressGroup_ != group)
@@ -1390,19 +1626,76 @@ void MainWindow::consumeTaskOutput(bool standardError) {
             if (!groupStartTimes_.contains(group)) groupStartTimes_.insert(group, QDateTime::currentMSecsSinceEpoch());
             currentProgressGroup_ = group;
             currentProgressTotal_ = count;
+            if (captureTotal_ > 0) {
+                if (taskKind_ == TaskKind::Demo && group > 1)
+                    capturedDoneGroups_.insert(group - 1);
+                captureCurrentGroup_ = group;
+                captureTotal_ = count;
+                hostProgress_.updateStage(HostProgress::Stage::Capturing, QStringLiteral("running"),
+                    int(capturedDoneGroups_.size()), captureTotal_, captureCurrentGroup_);
+            }
             ui_->taskProgressBar->setRange(0, count);
             ui_->taskProgressBar->setValue(group - 1);
             ui_->taskProgressBar->setFormat(QStringLiteral("%1 / %2 组").arg(group - 1).arg(count));
             ui_->queueStatusLabel->setText(QStringLiteral("队列：采集中 | 正在采集 %1 / %2 组").arg(group).arg(count));
         }
         if (normalized.contains(QStringLiteral("published capture.ready"))) {
-            const QRegularExpression idPattern(QStringLiteral("group_(\\d+)"));
+            const QRegularExpression idPattern(QStringLiteral("(?:\\[Group\\s+(\\d+)\\]|group_(\\d+))"));
             match = idPattern.match(normalized);
             if (match.hasMatch()) {
-                const int group = match.captured(1).toInt();
+                const int group = !match.captured(1).isEmpty() ? match.captured(1).toInt() : match.captured(2).toInt();
                 updateGroupStatus(group, 1, QStringLiteral("已采集"));
                 if (taskKind_ == TaskKind::CaptureRotary) finishGroupTiming(group);
+                if (captureTotal_ > 0) {
+                    capturedDoneGroups_.insert(group);
+                    if (int(capturedDoneGroups_.size()) >= captureTotal_) captureStageDone_ = true;
+                    hostProgress_.updateStage(HostProgress::Stage::Capturing,
+                        captureStageDone_ ? QStringLiteral("completed") : QStringLiteral("running"),
+                        int(capturedDoneGroups_.size()), captureTotal_, captureCurrentGroup_);
+                }
             }
+        }
+        static const QRegularExpression captureSkippedPattern(QStringLiteral("^\\[GroupSkipped\\]\\s+(\\d+)\\s*/\\s*(\\d+)"));
+        match = captureSkippedPattern.match(normalized);
+        if (match.hasMatch() && captureTotal_ > 0) {
+            const int group = match.captured(1).toInt();
+            skippedStageGroups_.insert(group);
+            capturedDoneGroups_.insert(group);
+            if (int(capturedDoneGroups_.size()) >= captureTotal_) captureStageDone_ = true;
+            hostProgress_.updateStage(HostProgress::Stage::Capturing,
+                captureStageDone_ ? QStringLiteral("completed") : QStringLiteral("running"),
+                int(capturedDoneGroups_.size()), captureTotal_, captureCurrentGroup_);
+        }
+        static const QRegularExpression replayPattern(QStringLiteral("^\\[Replay\\]\\s+(published|skipped)\\s+group_(\\d+)"));
+        match = replayPattern.match(normalized);
+        if (match.hasMatch() && captureTotal_ > 0) {
+            const int group = match.captured(2).toInt();
+            if (match.captured(1) == QStringLiteral("skipped")) skippedStageGroups_.insert(group);
+            capturedDoneGroups_.insert(group);
+            if (int(capturedDoneGroups_.size()) >= captureTotal_) captureStageDone_ = true;
+            hostProgress_.updateStage(HostProgress::Stage::Capturing,
+                captureStageDone_ ? QStringLiteral("completed") : QStringLiteral("running"),
+                int(capturedDoneGroups_.size()), captureTotal_, captureCurrentGroup_);
+        }
+        static const QRegularExpression captureExitPattern(QStringLiteral("^\\[Online\\]\\s+Capture exit=(\\d+)"));
+        match = captureExitPattern.match(normalized);
+        if (match.hasMatch() && captureTotal_ > 0) {
+            const int code = match.captured(1).toInt();
+            if (code == 0) {
+                captureStageDone_ = true;
+                hostProgress_.updateStage(HostProgress::Stage::Capturing, QStringLiteral("completed"),
+                    captureTotal_, captureTotal_, captureTotal_);
+            } else {
+                hostProgress_.updateStage(HostProgress::Stage::Capturing,
+                    stopRequested_ ? QStringLiteral("stopped") : QStringLiteral("failed"),
+                    int(capturedDoneGroups_.size()), captureTotal_, captureCurrentGroup_);
+            }
+        }
+        static const QRegularExpression rotaryDonePattern(QStringLiteral("^\\[Done\\]\\s+rotary scan finished(?! with errors)"));
+        if (rotaryDonePattern.match(normalized).hasMatch() && captureTotal_ > 0) {
+            captureStageDone_ = true;
+            hostProgress_.updateStage(HostProgress::Stage::Capturing, QStringLiteral("completed"),
+                captureTotal_, captureTotal_, captureTotal_);
         }
         static const QRegularExpression livePreviewPattern(
             QStringLiteral("^Live preview:\\s+(.+);\\s*registered=\\d+$"));
@@ -1427,9 +1720,38 @@ void MainWindow::handleTaskFinished(int exitCode, QProcess::ExitStatus exitStatu
     flush(processStdoutBuffer_, QString());
     flush(processStderrBuffer_, QStringLiteral("stderr: "));
     const bool success = exitStatus == QProcess::NormalExit && exitCode == 0;
+    QString partialCloud;
+    int partialRegistered = 0;
+    int partialUnresolved = 0;
+    if (!stopRequested_ && exitStatus == QProcess::NormalExit && exitCode == 2 &&
+        (taskKind_ == TaskKind::RebuildRotary || taskKind_ == TaskKind::CaptureAndRebuildRotary)) {
+        QFile report(QDir(taskOutputDirectory_).filePath(QStringLiteral("scan_run.json")));
+        if (report.open(QIODevice::ReadOnly)) {
+            const auto data = QJsonDocument::fromJson(report.readAll()).object();
+            const QString candidate = QDir(taskOutputDirectory_).filePath(QStringLiteral("rotary_icp_partial.ply"));
+            partialRegistered = data.value(QStringLiteral("registeredCount")).toInt();
+            partialUnresolved = data.value(QStringLiteral("unresolvedCount")).toInt();
+            if (data.value(QStringLiteral("finalized")).toInt() == 1 &&
+                data.value(QStringLiteral("outputWritten")).toInt() == 1 && partialRegistered > 0 &&
+                data.value(QStringLiteral("finalPoints")).toDouble() > 0 && QFileInfo(candidate).isFile() &&
+                QDir::cleanPath(QFileInfo(data.value(QStringLiteral("finalPly")).toString()).absoluteFilePath()) ==
+                    QDir::cleanPath(QFileInfo(candidate).absoluteFilePath())) partialCloud = candidate;
+        }
+    }
 
     if (taskKind_ == TaskKind::CaptureAndRebuildSingle && taskPhase_ == TaskPhase::Capturing && success) {
         updateGroupStatus(1, 1, QStringLiteral("已采集"));
+        if (captureTotal_ > 0) {
+            capturedDoneGroups_.insert(1);
+            captureStageDone_ = true;
+            hostProgress_.updateStage(HostProgress::Stage::Capturing, QStringLiteral("completed"), 1, 1, 1);
+        }
+        hostProgress_.setStage(QStringLiteral("reconstructing"));
+        if (reconstructTotal_ > 0) {
+            reconstructCurrentGroup_ = 1;
+            hostProgress_.updateStage(HostProgress::Stage::Reconstructing, QStringLiteral("running"), 0, 1, 1);
+        }
+        updateMobileProgress();
         taskUsesHardware_ = false;
         currentProgressGroup_ = 0;
         reconstructedCount_ = 0;
@@ -1444,6 +1766,11 @@ void MainWindow::handleTaskFinished(int exitCode, QProcess::ExitStatus exitStatu
     if (success) {
         publishTaskOutputs(true);
         appendLog(QStringLiteral("任务完成：") + taskName_);
+    } else if (!partialCloud.isEmpty()) {
+        publishTaskOutputs(false);
+        appendLog(QStringLiteral("部分配准完成：成功 %1 组，未配准 %2 组；已输出成功组的融合点云。")
+            .arg(partialRegistered).arg(partialUnresolved));
+        previewCompletedCloud(partialCloud, true);
     } else {
         publishTaskOutputs(false);
         if (stopRequested_)
@@ -1452,6 +1779,19 @@ void MainWindow::handleTaskFinished(int exitCode, QProcess::ExitStatus exitStatu
             appendLog(QStringLiteral("任务失败，退出码 %1；请查看上方日志。").arg(exitCode));
     }
 
+    hostProgress_.updateCounts(ui_->taskProgressBar->value(),ui_->taskProgressBar->maximum(),currentProgressGroup_);
+    if (!partialCloud.isEmpty() && registerTotal_ > 0) {
+        const int partialRegCount = qMin(registerTotal_, partialRegistered + int(skippedStageGroups_.size()));
+        registerStageDone_ = true;
+        hostProgress_.updateStage(HostProgress::Stage::Registering, QStringLiteral("completed"),
+            partialRegCount, registerTotal_, registerCurrentGroup_);
+    }
+    if(stopRequested_) hostProgress_.finish(QStringLiteral("stopped"),QStringLiteral("主机已停止任务"));
+    else if(!success && partialCloud.isEmpty()) hostProgress_.finish(QStringLiteral("failed"),QStringLiteral("任务未完成，请在主机查看日志"));
+    else if(cleanupPending_) hostProgress_.setStage(QStringLiteral("cleaning"));
+    else if(!partialCloud.isEmpty()) hostProgress_.finish(QStringLiteral("completed"),QStringLiteral("部分配准完成，已保留成功组"),true,QDateTime::currentMSecsSinceEpoch(),false);
+    else hostProgress_.finish(QStringLiteral("completed"));
+    updateMobileProgress();
     if (taskDiscardCaptureImages_ && !taskInputDirectory_.isEmpty()) {
         const QString capturePath = QDir::cleanPath(QFileInfo(taskInputDirectory_).absoluteFilePath());
         const QFileInfo captureInfo(capturePath);
@@ -1502,13 +1842,15 @@ void MainWindow::handleTaskFinished(int exitCode, QProcess::ExitStatus exitStatu
     currentProgressGroup_ = 0;
     currentProgressTotal_ = 0;
     reconstructedCount_ = 0;
+    resetStageProgressTracking();
     ui_->taskProgressBar->setRange(0, 100);
-    ui_->taskProgressBar->setValue(success ? 100 : 0);
+    ui_->taskProgressBar->setValue(success || !partialCloud.isEmpty() ? 100 : 0);
     ui_->taskProgressBar->setFormat(cleanupPending_ ? QStringLiteral("正在清理点云") :
-        success ? QStringLiteral("完成") : QStringLiteral("已停止/失败"));
+        success ? QStringLiteral("完成") : !partialCloud.isEmpty() ? QStringLiteral("部分配准完成") : QStringLiteral("已停止/失败"));
     ui_->queueStatusLabel->setText(cleanupPending_ ? QStringLiteral("队列：自动去背景与转台") :
                                    success ? QStringLiteral("队列：空闲  |  已完成")
-                                           : QStringLiteral("队列：空闲  |  任务未完整完成"));
+                                           : !partialCloud.isEmpty() ? QStringLiteral("队列：空闲  |  部分配准完成")
+                                                                     : QStringLiteral("队列：空闲  |  任务未完整完成"));
     ui_->captureStatusLabel->setText(QStringLiteral("采集状态：空闲"));
     updateTaskControls();
     updateHardwareControls();
@@ -1521,6 +1863,8 @@ void MainWindow::requestStopTask() {
     }
     if (pendingTaskStart_) {
         pendingTaskStart_ = false;
+        hostProgress_.finish(QStringLiteral("stopped"),QStringLiteral("主机已取消启动")); updateMobileProgress();
+        resetStageProgressTracking();
         taskSingleCaptureStorage_.reset();
         taskKind_ = TaskKind::None;
         taskPhase_ = TaskPhase::None;
@@ -1541,6 +1885,7 @@ void MainWindow::requestStopTask() {
         marker.write("stop after current group\n");
         marker.close();
         stopRequested_ = true;
+        hostProgress_.stopping(); updateMobileProgress();
         appendLog(taskUsesHardware_
             ? QStringLiteral("已请求停止；采集完成当前组后安全释放设备，不执行扫描回程；后台重建/ICP中断并取消排队任务。")
             : QStringLiteral("已请求停止；正在中断重建/ICP并取消排队任务，不继续最终融合。"));
@@ -1550,6 +1895,7 @@ void MainWindow::requestStopTask() {
     }
 
     stopRequested_ = true;
+    hostProgress_.stopping(); updateMobileProgress();
     appendLog(QStringLiteral("正在等待当前操作结束；重建结果不会标记为成功。"));
 }
 
@@ -1604,7 +1950,7 @@ void MainWindow::publishTaskOutputs(bool complete) {
             if (QFileInfo(merged).isFile()) previewCompletedCloud(merged, true);
         } else {
             const QString partial = QDir(taskOutputDirectory_).filePath(QStringLiteral("rotary_icp_partial.ply"));
-            if (QFileInfo(partial).isFile()) appendLog(QStringLiteral("检测到部分融合点云，仅供诊断：") + partial);
+            if (QFileInfo(partial).isFile()) appendLog(QStringLiteral("检测到部分融合点云：") + partial);
         }
     }
 }
@@ -1617,6 +1963,11 @@ void MainWindow::updateGroupStatus(int groupNumber, int column, const QString& s
 }
 
 void MainWindow::closeEvent(QCloseEvent* event) {
+    if (mobileDialog_ && mobileDialog_->isPublishing()) {
+        QMessageBox::information(this, QStringLiteral("模型发布中"), QStringLiteral("请等待模型发布或服务准备完成后再退出。"));
+        event->ignore();
+        return;
+    }
     if (cleanupPending_) {
         statusBar()->showMessage(QStringLiteral("正在保存清理结果，请稍候。"));
         event->ignore();
@@ -2029,7 +2380,11 @@ void MainWindow::showPointCloudPreview(const QString& filePath) {
 }
 
 void MainWindow::previewCompletedCloud(const QString& path, bool merged) {
+    const bool publishable = !stopRequested_ && latestPublishStarted_ > 0 &&
+        QFileInfo(path).lastModified().toMSecsSinceEpoch() >= latestPublishStarted_;
     if (!parameterAutoCleanupCheck_->isChecked()) {
+        latestPublishCloud_ = publishable ? path : QString();
+        updateMobilePublication();
         if (merged) meshPage_->setFusedPointCloud(path);
         measurementPage_->setLatestPointCloud(path);
         showPointCloudPreview(path);
@@ -2041,12 +2396,14 @@ void MainWindow::previewCompletedCloud(const QString& path, bool merged) {
     cleanupPending_ = true;
     appendLog(QStringLiteral("正在自动去背景与转台。"));
     cleanupWatcher_ = new QFutureWatcher<CleanupExport>(this);
-    connect(cleanupWatcher_, &QFutureWatcher<CleanupExport>::finished, this, [this, path, merged] {
+    connect(cleanupWatcher_, &QFutureWatcher<CleanupExport>::finished, this, [this, path, merged, publishable] {
         const auto result = cleanupWatcher_->result();
         cleanupWatcher_->deleteLater();
         cleanupWatcher_ = nullptr;
         cleanupPending_ = false;
         const auto display = result.path.isEmpty() ? path : result.path;
+        latestPublishCloud_ = publishable ? display : QString();
+        updateMobilePublication();
         if (merged) meshPage_->setFusedPointCloud(display);
         measurementPage_->setLatestPointCloud(display);
         showPointCloudPreview(display);
@@ -2056,8 +2413,14 @@ void MainWindow::previewCompletedCloud(const QString& path, bool merged) {
         } else {
             appendLog(QStringLiteral("自动清理未完成，已显示原始点云：") + result.error);
         }
-        ui_->taskProgressBar->setFormat(QStringLiteral("完成"));
-        ui_->queueStatusLabel->setText(QStringLiteral("队列：空闲  |  已完成"));
+        const bool partial = QFileInfo(path).fileName() == QStringLiteral("rotary_icp_partial.ply");
+        ui_->taskProgressBar->setFormat(partial ? QStringLiteral("部分配准完成") : QStringLiteral("完成"));
+        const QString completionMessage = partial ? QStringLiteral("部分配准完成，已保留成功组") :
+            result.error.isEmpty() ? QString() : QStringLiteral("重建完成；自动清理未完成，已保留原始点云");
+        hostProgress_.finish(QStringLiteral("completed"),completionMessage,partial || !result.error.isEmpty(),
+            QDateTime::currentMSecsSinceEpoch(),!partial);
+        updateMobileProgress();
+        ui_->queueStatusLabel->setText(partial ? QStringLiteral("队列：空闲  |  部分配准完成") : QStringLiteral("队列：空闲  |  已完成"));
         updateTaskControls();
     });
     cleanupWatcher_->setFuture(QtConcurrent::run([path, reference] {
@@ -2087,6 +2450,35 @@ void MainWindow::previewCompletedCloud(const QString& path, bool merged) {
         }
         return output;
     }));
+}
+
+void MainWindow::updateMobilePublication() {
+    if (!mobileDialog_) return;
+    mobileDialog_->setLatestResults(latestPublishCloud_, meshPage_->hasLatestPublication(), meshPage_->latestPublicationName(),
+        [this] { return meshPage_->saveLatestForPublishing(); });
+}
+
+void MainWindow::updateMobileProgress() {
+    if(!mobileDialog_) return;
+    if(taskKind_!=TaskKind::None && hostProgress_.active())
+        hostProgress_.updateCounts(ui_->taskProgressBar->value(),ui_->taskProgressBar->maximum(),currentProgressGroup_);
+    mobileDialog_->setHostProgress(hostProgress_.snapshot());
+}
+
+void MainWindow::resetStageProgressTracking() {
+    capturedDoneGroups_.clear();
+    reconstructedDoneGroups_.clear();
+    registeredDoneGroups_.clear();
+    skippedStageGroups_.clear();
+    captureTotal_ = reconstructTotal_ = registerTotal_ = 0;
+    captureCurrentGroup_ = reconstructCurrentGroup_ = registerCurrentGroup_ = 0;
+    captureStageDone_ = reconstructStageDone_ = registerStageDone_ = false;
+}
+
+int MainWindow::registeredEffectiveCount() const {
+    QSet<int> combined = registeredDoneGroups_;
+    combined.unite(skippedStageGroups_);
+    return qMin(registerTotal_, int(combined.size()));
 }
 
 void MainWindow::refreshLivePointCloud(const QString& path) {

@@ -1,5 +1,6 @@
 #include "mesh_processing.h"
 #include <QCoreApplication>
+#include <QDataStream>
 #include <QFile>
 #include <QMatrix4x4>
 #include <QTemporaryDir>
@@ -9,6 +10,7 @@
 #include <iostream>
 #include <limits>
 #include <stdexcept>
+#include <map>
 
 namespace {
 void check(bool ok, const char* what) { if (!ok) throw std::runtime_error(what); }
@@ -17,6 +19,15 @@ MeshResult openBox() {
     mesh.vertices={{0,0,0},{1,0,0},{1,1,0},{0,1,0},{0,0,1},{1,0,1},{1,1,1},{0,1,1}};
     mesh.triangles={0,2,1,0,3,2,0,1,5,0,5,4,1,2,6,1,6,5,2,3,7,2,7,6,3,0,4,3,4,7};
     return mesh;
+}
+void checkClosedWinding(const MeshResult& mesh) {
+    std::map<quint64,std::pair<int,int>> edges;
+    for(qsizetype i=0;i<mesh.triangles.size();i+=3) for(int j=0;j<3;++j) {
+        const auto a=mesh.triangles[i+j],b=mesh.triangles[i+(j+1)%3];
+        auto& edge=edges[(quint64(std::min(a,b))<<32)|std::max(a,b)];
+        ++edge.first; edge.second+=a<b?1:-1;
+    }
+    for(const auto& edge:edges) check(edge.second.first==2 && edge.second.second==0,"closed mesh edges have exactly two opposite directed faces");
 }
 }
 int main(int argc, char** argv) {
@@ -45,6 +56,50 @@ int main(int argc, char** argv) {
         auto minimumCap=small;
         clipAndCapMesh(minimumCap,0,false,.5);
         check(minimumCap.baseFaces>0 && meshBoundaryEdges(minimumCap)==0,"minimum-axis base direction closes");
+        checkClosedWinding(minimumCap);
+        auto tilted=small;
+        clipAndCapMesh(tilted,QVector3D(.2f,.1f,1.f),.7);
+        check(tilted.baseFaces>0,"tilted plane produces a cap"); checkClosedWinding(tilted);
+        for(const auto& p:tilted.vertices) check(.2*p.x()+.1*p.y()+p.z()<=.70001,"tilted cut retains intended half-space");
+        // Concave L contour with an extra collinear boundary vertex. Check
+        // covered area, not just zero boundary edges: overlapping caps can
+        // also appear closed to an edge-count-only validator.
+        MeshResult concave;
+        const QVector<QVector3D> contour={{0,0,0},{2,0,0},{4,0,0},{4,1,0},{1,1,0},{1,4,0},{0,4,0}};
+        for(int z=0;z<2;++z) for(auto p:contour) { p.setZ(float(z)); concave.vertices<<p; }
+        const auto n=quint32(contour.size());
+        for(quint32 a=0;a<n;++a) {
+            const auto b=(a+1)%n; concave.triangles<<a<<b<<b+n<<a<<b+n<<a+n;
+        }
+        const auto sidesOnly=concave.triangles.size();
+        fillMeshHoles(concave,10); checkClosedWinding(concave);
+        double capArea=0;
+        for(qsizetype i=sidesOnly;i<concave.triangles.size();i+=3) {
+            const auto a=concave.vertices[concave.triangles[i]],b=concave.vertices[concave.triangles[i+1]],c=concave.vertices[concave.triangles[i+2]];
+            const auto center=(a+b+c)/3;
+            check(center.x()<=1.00001f || center.y()<=1.00001f,"cap does not bridge concave notch");
+            const double area=QVector3D::crossProduct(b-a,c-a).length()/2.;
+            check(area>1e-10,"cap has no degenerate triangles"); capArea+=area;
+        }
+        check(std::abs(capArea-14)<1e-6,"two concave caps exactly cover their polygon areas");
+        clipAndCapMesh(concave,2,true,.5); checkClosedWinding(concave);
+        MeshResult tube;
+        constexpr quint32 tubeSides=32;
+        for(int z=0;z<2;++z) for(int ring=0;ring<2;++ring) for(quint32 i=0;i<tubeSides;++i) {
+            const double angle=i*6.283185307179586/tubeSides,radius=ring?1:2;
+            tube.vertices<<QVector3D(float(radius*std::cos(angle)),float(radius*std::sin(angle)),float(z));
+        }
+        for(quint32 a=0;a<tubeSides;++a) {
+            const auto b=(a+1)%tubeSides,c=a+tubeSides,d=b+tubeSides;
+            const auto e=a+2*tubeSides,f=b+2*tubeSides,g=a+3*tubeSides,h=b+3*tubeSides;
+            tube.triangles<<a<<b<<f<<a<<f<<e<<c<<g<<h<<c<<h<<d; // Outer and inner walls.
+            tube.triangles<<a<<c<<d<<a<<d<<b<<e<<f<<h<<e<<h<<g; // Bottom and top annuli.
+        }
+        checkClosedWinding(tube);
+        const auto tubeBefore=tube.triangles;
+        bool nestedRejected=false;
+        try { clipAndCapMesh(tube,2,true,.5); } catch(const std::exception&) { nestedRejected=true; }
+        check(nestedRejected && tube.triangles==tubeBefore,"nested contours refuse overlapping disk caps without changing input mesh");
         MeshResult cylinder;
         constexpr int sides=300;
         for(int z=0;z<2;++z) for(int i=0;i<sides;++i) {
@@ -65,6 +120,25 @@ int main(int argc, char** argv) {
         check(saved.polygons.size()==12 && saved.cloud.width*saved.cloud.height==8,"PLY preserves vertex and face counts");
         QFile text(stl); check(text.open(QIODevice::ReadOnly),"Unicode STL path");
         check(text.readAll().count("facet normal")==12,"STL exports every triangle");
+        const auto imported=loadStlMesh(stl);
+        check(imported.error.isEmpty() && imported.triangles.size()==small.triangles.size(),"Unicode ASCII STL import preserves every face");
+        for(qsizetype i=0;i<small.triangles.size();++i)
+            check(imported.vertices[imported.triangles[i]]==small.vertices[small.triangles[i]],"STL round trip preserves coordinates and winding");
+        const auto binaryPath=temp.filePath("solid-header.stl");
+        { QFile file(binaryPath); check(file.open(QIODevice::WriteOnly),"write binary STL fixture");
+          QByteArray header(80,' '); header.replace(0,5,"solid"); file.write(header);
+          QDataStream stream(&file); stream.setByteOrder(QDataStream::LittleEndian); stream.setFloatingPointPrecision(QDataStream::SinglePrecision);
+          stream<<quint32(1)<<float(0)<<float(0)<<float(1);
+          for(const auto& p:{QVector3D(1,2,3),QVector3D(4,2,3),QVector3D(1,5,3)}) stream<<p.x()<<p.y()<<p.z();
+          stream<<quint16(0); }
+        const auto binaryMesh=loadStlMesh(binaryPath);
+        check(binaryMesh.error.isEmpty() && binaryMesh.triangles.size()==3 && binaryMesh.vertices[1]==QVector3D(4,2,3),"binary STL solid header is not mistaken for ASCII");
+        { QFile file(binaryPath); check(file.open(QIODevice::ReadWrite) && file.resize(133),"truncate binary fixture"); }
+        check(!loadStlMesh(binaryPath).error.isEmpty(),"truncated binary STL is rejected");
+        const auto invalidStl=temp.filePath("invalid.stl");
+        { QFile file(invalidStl); check(file.open(QIODevice::WriteOnly),"write invalid STL fixture");
+          file.write("solid invalid\nfacet normal 0 0 1\nouter loop\nvertex nan 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\nendsolid invalid\n"); }
+        check(!loadStlMesh(invalidStl).error.isEmpty(),"non-finite STL coordinates are rejected");
         bool rejected=false;
         try { saveMesh(temp.filePath("bad.obj"),small); } catch (const std::exception&) { rejected=true; }
         check(rejected && !QFile::exists(temp.filePath("bad.obj")),"unsupported suffix creates no file");
@@ -84,6 +158,27 @@ int main(int argc, char** argv) {
         options=MeshOptions{}; options.voxelMM=100;
         check(!reconstructMesh(input,options).error.isEmpty(),"too few sampled points rejected");
         check(!reconstructMesh(temp.filePath("missing.ply"),MeshOptions{}).error.isEmpty(),"missing input reported");
+        const auto rimInput=temp.filePath("tilted-cylinder.ply");
+        { QFile file(rimInput); check(file.open(QIODevice::WriteOnly),"write tilted rim surface"); QTextStream stream(&file); stream.setRealNumberPrecision(10);
+          stream<<"ply\nformat ascii 1.0\nelement vertex 9600\nproperty float x\nproperty float y\nproperty float z\nend_header\n";
+          // Outward bottom normal is (sin(15deg),cos(15deg),0).
+          for(int y=0;y<=60;++y) for(int i=0;i<120;++i) {
+              const double a=i*6.283185307179586/120,x=10*std::cos(a),h=y*.5;
+              stream<<.965925826*x+.258819045*h<<' '<<-.258819045*x+.965925826*h<<' '<<400+10*std::sin(a)<<'\n';
+          }
+          // The measured top is present; only the bottom is unobserved.
+          // A two-open-end cylinder at depth 6 exposes Poisson side seams,
+          // which should continue to fail the closed-surface safety check.
+          for(int radius=1;radius<=19;++radius) for(int i=0;i<120;++i) {
+              const double a=i*6.283185307179586/120,x=radius*.5*std::cos(a);
+              stream<<.965925826*x<<' '<<-.258819045*x<<' '<<400+radius*.5*std::sin(a)<<'\n';
+          } }
+        MeshOptions rimOptions; rimOptions.voxelMM=.4; rimOptions.closedDepth=7;
+        const auto fitted=reconstructMesh(rimInput,rimOptions);
+        check(fitted.error.isEmpty(),qPrintable(QStringLiteral("Tilted rim reconstruction: ")+fitted.error));
+        check(fitted.basePlaneFitted && fitted.baseFitRMSE<.15,"tilted measured rim fit remains within voxel sampling error");
+        check(QVector3D::dotProduct(fitted.baseNormal,QVector3D(.258819045f,.965925826f,0))>.999,"fitted normal follows physical base instead of Y axis");
+        check(std::abs(fitted.basePlaneMM-29)<.1,"inset is measured along fitted base normal"); checkClosedWinding(fitted);
         if (argc>1) {
             MeshOptions actualOptions;
             if(argc>3 && QString::fromLocal8Bit(argv[3])==QStringLiteral("--no-base")) actualOptions.flatBase=false;

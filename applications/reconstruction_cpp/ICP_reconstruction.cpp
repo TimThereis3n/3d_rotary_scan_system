@@ -2220,7 +2220,7 @@ void saveScanReports(const recon::ScanResult& scan, const ProgramOptions& option
         << "calibrationFile" << fs::absolute(options.calibrationFile).string()
         << "cameraFile" << fs::absolute(options.cameraFile).string()
         << "outputDirectory" << fs::absolute(directory).string()
-        << "coordinateUnits" << "mm" << "globalFrame" << "First group's local camera frame"
+        << "coordinateUnits" << "mm" << "globalFrame" << "First registered group's local camera frame"
         << "convention" << "Ptarget=Psource*Rrow+trow; Rglobal=Rrelative*Rreference; tglobal=trelative*Rreference+treference"
         << "parameters" << "{"
         << "expectedGroups" << options.expectedGroups << "nominalStepDeg" << reportNominalStep
@@ -3975,7 +3975,7 @@ int runPipeline(const ProgramOptions& options) {
     int fusionExit=-1;
     report(false,result,fusionExit);
     if (cancellationRequested()) { producerFailure="Online run cancelled"; result=1; }
-    if (result==0 && options.pipelineFullScan) {
+    if (!workerFailed && producerFailure.empty() && succeeded>0 && options.pipelineFullScan) {
 #if RECONSTRUCTION_HAS_PCL
         if (incrementalScanResult) {
             ProgramOptions merge = options;
@@ -4007,6 +4007,7 @@ int runPipeline(const ProgramOptions& options) {
         }
 #endif
     }
+    if (result==0 && succeeded+skipped<records.size()) result=2;
     if (fs::exists(internalCacheRoot)) {
         std::error_code cleanupError;
         fs::remove_all(internalCacheRoot, cleanupError);

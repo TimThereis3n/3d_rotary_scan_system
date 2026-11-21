@@ -108,7 +108,7 @@ ManualAlignmentCloud loadManualAlignmentCloud(const QString& path) {
     if (!file.open(QIODevice::ReadOnly)) fail(file.errorString());
     QCryptographicHash hash(QCryptographicHash::Sha256);
     if (!hash.addData(&file)) fail(QStringLiteral("无法校验输入点云"));
-    cloud.sha256=hash.result().toHex(); cloud.data=loadPlyPointCloud(cloud.path);
+    cloud.sha256=hash.result().toHex(); cloud.data=loadPointCloud(cloud.path);
     return cloud;
 }
 
@@ -200,8 +200,20 @@ ManualAlignmentSession loadManualAlignmentProject(const QString& path) {
     }
     return session;
 }
-QString exportManualAlignmentSession(const ManualAlignmentSession& session, const QString& parent) {
+QString exportManualAlignmentSession(const ManualAlignmentSession& session, const QString& parent, const QString& format) {
     if (session.alignedCount()<2) fail(QStringLiteral("请至少确认一组对齐结果"));
+    if(!pointCloudFormats().contains(format)) fail(QStringLiteral("不支持的点云导出格式"));
+    const auto writeClouds=[&](const QVector<PointCloudGroupData>& clouds,const QString& path) {
+        if(format==QStringLiteral("ply")) { writePly(clouds,path); return; }
+        PointCloudGroupData combined;
+        for(const auto& cloud:clouds) combined.hasColor|=cloud.hasColor;
+        for(const auto& cloud:clouds) {
+            combined.points+=cloud.points;
+            if(combined.hasColor) for(qsizetype i=0;i<cloud.points.size();++i)
+                combined.colors.push_back(cloud.hasColor ? cloud.colors[i] : qRgb(180,190,200));
+        }
+        savePointCloud(path,combined);
+    };
     QDir directory(parent);
     const QString name=QStringLiteral("manual_alignment_%1_%2").arg(QDateTime::currentDateTime().toString("yyyyMMdd_HHmmss"),
         QUuid::createUuid().toString(QUuid::WithoutBraces).left(8));
@@ -210,11 +222,11 @@ QString exportManualAlignmentSession(const ManualAlignmentSession& session, cons
         QVector<PointCloudGroupData> aligned;
         for (qsizetype i=0;i<session.clouds.size();++i) if (session.clouds[i].aligned) {
             auto data=transformedManualCloud(session.clouds[i],session.clouds[i].sourceToBase);
-            const auto filename=QStringLiteral("aligned_clouds/%1_%2_aligned.ply").arg(i+1,3,10,QChar('0'))
-                .arg(QFileInfo(session.clouds[i].path).completeBaseName());
-            writePly({data},directory.filePath(filename)); aligned.push_back(std::move(data));
+            const auto filename=QStringLiteral("aligned_clouds/%1_%2_aligned.%3").arg(i+1,3,10,QChar('0'))
+                .arg(QFileInfo(session.clouds[i].path).completeBaseName(),format);
+            writeClouds({data},directory.filePath(filename)); aligned.push_back(std::move(data));
         }
-        writePly(aligned,directory.filePath("manual_merged.ply"));
+        writeClouds(aligned,directory.filePath(QStringLiteral("manual_merged.")+format));
         saveManualAlignmentProject(session,directory.filePath("alignment_project.json"));
     } catch (const std::exception& e) {
         fail(QStringLiteral("导出未完成，部分文件位于 %1；%2").arg(directory.path(),QString::fromUtf8(e.what())));

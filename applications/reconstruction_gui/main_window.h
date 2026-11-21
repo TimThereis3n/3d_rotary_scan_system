@@ -6,9 +6,11 @@ namespace gui_task_paths { struct SingleCaptureStorage; }
 #include <QHash>
 #include <QImage>
 #include <QProcess>
+#include <QSet>
 #include <QString>
 #include "hardware_backend.h"
 #include "hardware_protocol.h"
+#include "host_progress.h"
 
 class PointCloudPreviewDialog;
 struct CleanupExport;
@@ -16,6 +18,7 @@ template<class T> class QFutureWatcher;
 class MeshPage;
 class MeasurementPage;
 class LedCurrentDialog;
+class MobileConnectionDialog;
 
 namespace Ui {
 class MainWindow;
@@ -60,6 +63,10 @@ private:
     void updateTaskControls();
     void publishTaskOutputs(bool complete);
     void previewCompletedCloud(const QString& path, bool merged);
+    void updateMobilePublication();
+    void updateMobileProgress();
+    void resetStageProgressTracking();
+    int registeredEffectiveCount() const;
     void refreshLivePointCloud(const QString& path);
     void updateGroupStatus(int groupNumber, int column, const QString& status);
     void chooseDirectory(const QString& title, class QLineEdit* target);
@@ -91,6 +98,9 @@ void updateScanSchedule();
     QFutureWatcher<CleanupExport>* cleanupWatcher_ = nullptr;
     bool cleanupPending_ = false;
     MeshPage* meshPage_ = nullptr;
+    MobileConnectionDialog* mobileDialog_ = nullptr;
+    QString latestPublishCloud_;
+    qint64 latestPublishStarted_ = 0;
     MeasurementPage* measurementPage_ = nullptr;
 LedCurrentDialog* ledCurrentDialog_ = nullptr;
     QWidget* parameterPage_ = nullptr;
@@ -129,6 +139,7 @@ LedCurrentDialog* ledCurrentDialog_ = nullptr;
     TaskKind taskKind_ = TaskKind::None;
     TaskPhase taskPhase_ = TaskPhase::None;
     QString taskName_;
+    HostProgress hostProgress_;
     QString taskProgram_;
     QStringList taskArguments_;
     QString postCaptureProgram_;
@@ -147,6 +158,10 @@ LedCurrentDialog* ledCurrentDialog_ = nullptr;
     int currentProgressTotal_ = 0;
     int reconstructedCount_ = 0;
     int taskExpectedGroupCount_ = 0;
+    QSet<int> capturedDoneGroups_, reconstructedDoneGroups_, registeredDoneGroups_, skippedStageGroups_;
+    int captureTotal_ = 0, reconstructTotal_ = 0, registerTotal_ = 0;
+    int captureCurrentGroup_ = 0, reconstructCurrentGroup_ = 0, registerCurrentGroup_ = 0;
+    bool captureStageDone_ = false, reconstructStageDone_ = false, registerStageDone_ = false;
     int hardwareReleaseAttempts_ = 0;
     SerialReceiveDecoder serialDecoder_;
     bool cameraConnected_ = false, previewRunning_ = false, capturingImage_ = false;

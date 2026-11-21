@@ -1845,7 +1845,7 @@
     <string>打开点云文件…</string>
    </property>
    <property name="toolTip">
-    <string>选择本地 PLY 文件，在独立窗口中查看。</string>
+    <string>选择本地点云文件，在点云预览页查看。</string>
    </property>
   </action>
   <property name="minimumSize">

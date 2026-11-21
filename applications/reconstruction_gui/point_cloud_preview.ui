@@ -50,15 +50,21 @@
         <bool>true</bool>
        </property>
        <property name="placeholderText">
-        <string>打开 PLY 文件</string>
+        <string>打开 PLY / ASC / XYZ / PCD / TXT 点云</string>
        </property>
       </widget>
      </item>
      <item>
       <widget class="QPushButton" name="openFileButton">
        <property name="text">
-        <string>打开 PLY…</string>
+        <string>打开点云…</string>
        </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QPushButton" name="exportPointCloudButton">
+       <property name="text"><string>导出点云…</string></property>
+       <property name="toolTip"><string>另存当前可见点云，包含当前编辑结果和原始颜色，不含隐藏组。</string></property>
       </widget>
      </item>
     </layout>
@@ -193,7 +199,7 @@
         <string>color: #718592;</string>
        </property>
        <property name="text">
-        <string>可读取 PLY 文件头信息；三维视图待接入</string>
+        <string>打开点云后可预览、测量、编辑和导出。</string>
        </property>
       </widget>
      </item>
