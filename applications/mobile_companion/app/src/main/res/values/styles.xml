@@ -8,4 +8,10 @@
         <item name="android:navigationBarColor">#F3F6F8</item>
     </style>
     <style name="AppTheme" parent="AppThemeBase" />
+    <style name="ViewerSheetTheme" parent="android:style/Theme.Material.Light.Dialog.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:colorAccent">#167C68</item>
+        <item name="android:windowNoTitle">true</item>
+    </style>
 </resources>

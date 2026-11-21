@@ -1,6 +1,7 @@
 package com.rotaryscan.companion
 
 import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
@@ -130,7 +131,7 @@ class CompanionInstrumentedTest {
                 else -> emptyList()
             }
             while(!loaded && SystemClock.elapsedRealtime()<deadline) {
-                instrumentation.runOnMainSync{loaded=texts(view.window.decorView).any{it.contains("源 ") && it.contains("显示 ")}}
+                instrumentation.runOnMainSync{loaded=views(view.window.decorView).any{it.contentDescription=="三维模型已加载"}}
                 SystemClock.sleep(100)
             }
             assertTrue("Real model loading did not complete",loaded)
@@ -158,5 +159,110 @@ class CompanionInstrumentedTest {
         for(bad in listOf(JSONObject(text).put("address","http://localhost:8443").toString(),JSONObject(text).put("version",9).toString())) {
             try{Device.parse(bad);fail("Invalid pairing accepted")}catch(_:IllegalArgumentException){}
         }
+    }
+    private fun views(root:View):List<View> = listOf(root)+if(root is ViewGroup)(0 until root.childCount).flatMap{views(root.getChildAt(it))}else emptyList()
+    private fun waitUntil(message:String,timeout:Long=15000,condition:()->Boolean) {
+        val deadline=SystemClock.elapsedRealtime()+timeout
+        while(SystemClock.elapsedRealtime()<deadline){if(condition())return;SystemClock.sleep(100)}
+        fail(message)
+    }
+    private fun tagged(activity:android.app.Activity,tag:String):View? {
+        var result:View?=null
+        instrumentation.runOnMainSync{result=views(activity.window.decorView).firstOrNull{it.tag==tag}}
+        return result
+    }
+    private fun click(activity:android.app.Activity,tag:String) {
+        val target=tagged(activity,tag) ?: throw AssertionError("Missing UI action $tag")
+        instrumentation.runOnMainSync{target.performClick()};instrumentation.waitForIdleSync()
+    }
+    private fun dialogClick(text:String) {
+        waitUntil("Dialog action unavailable: $text") {
+            val nodes=instrumentation.uiAutomation.rootInActiveWindow?.findAccessibilityNodeInfosByText(text) ?: emptyList()
+            val target=nodes.firstOrNull{it.text?.toString()==text}
+            var clickable=target
+            while(clickable!=null && !clickable.isClickable)clickable=clickable.parent
+            clickable?.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)==true
+        }
+        instrumentation.waitForIdleSync()
+    }
+    private fun screenshot(name:String) {
+        // Wait for compositor presentation as well as the UI thread to become idle.
+        instrumentation.waitForIdleSync();SystemClock.sleep(1200)
+        val bitmap=instrumentation.uiAutomation.takeScreenshot()
+        val folder=File(context.getExternalFilesDir(null),"verification").apply{mkdirs()}
+        File(folder,name).outputStream().use{bitmap.compress(Bitmap.CompressFormat.PNG,100,it)};bitmap.recycle()
+    }
+    @Test fun fMinimalFirstLaunchAndNavigation() {
+        repo.unpair();repo.library().forEach{repo.delete(it)}
+        val activity=instrumentation.startActivitySync(Intent(context,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
+        instrumentation.waitForIdleSync()
+        assertNotNull(tagged(activity,"home_primary"));assertNotNull(tagged(activity,"demo_model"))
+        screenshot("ux-home.png")
+        click(activity,"nav_2")
+        var labels=emptyList<String>()
+        instrumentation.runOnMainSync{labels=views(activity.window.decorView).filterIsInstance<TextView>().map{it.text.toString()}}
+        assertTrue(labels.contains("暂时没有接收任务") || repo.transfers.isNotEmpty())
+        click(activity,"nav_0");click(activity,"home_primary")
+        assertEquals("先连同一个 Wi-Fi",(tagged(activity,"pair_step_title") as TextView).text.toString())
+        assertNull("Other methods should be collapsed",tagged(activity,"pair_file"))
+        screenshot("ux-connection-wifi.png")
+        instrumentation.runOnMainSync{activity.finish()}
+    }
+    @Test fun gGuidedConnectionAndRecreation() {
+        val activity=instrumentation.startActivitySync(Intent(context,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("open_connection",true)) as MainActivity
+        instrumentation.waitForIdleSync();click(activity,"pair_next")
+        assertEquals("在扫描仪上打开连接码",(tagged(activity,"pair_step_title") as TextView).text.toString())
+        screenshot("ux-connection-code.png")
+        click(activity,"pair_next");assertNotNull(tagged(activity,"pair_scan"));assertNull(tagged(activity,"pair_file"))
+        click(activity,"connection_help");dialogClick("知道了")
+        click(activity,"other_methods");assertNotNull(tagged(activity,"pair_file"))
+        val monitor=instrumentation.addMonitor(MainActivity::class.java.name,null,false)
+        instrumentation.runOnMainSync{activity.recreate()}
+        val recreated=instrumentation.waitForMonitorWithTimeout(monitor,10000) as? MainActivity
+            ?: throw AssertionError("Recreated connection activity unavailable")
+        instrumentation.removeMonitor(monitor);instrumentation.waitForIdleSync()
+        assertNotNull(tagged(recreated,"pair_scan"));assertNotNull(tagged(recreated,"pair_file"))
+        click(recreated,"other_methods");assertNull(tagged(recreated,"pair_file"))
+        screenshot("ux-connection-scan.png")
+        instrumentation.runOnMainSync{recreated.finish()}
+    }
+    @Test fun hPreviewDownloadAndShareWithoutReturningToLibrary() {
+        await{done->repo.pair(configured(),done)}
+        waitUntil("Published cloud unavailable"){repo.remote.any{it.optString("kind")=="point_cloud"}}
+        val model=repo.remote.first{it.optString("kind")=="point_cloud"}
+        await(90){done->repo.download(model,"preview"){_,error->done(error)}}
+        val saved=repo.library().first{it.getString("id")==model.getString("id")}
+        assertNull(repo.file(saved,"original"))
+        context.getSharedPreferences("guidance",0).edit().clear().commit()
+        val view=instrumentation.startActivitySync(Intent(context,ViewerActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            .putExtra("key",saved.getString("local_key")).putExtra("filename","preview.scn")) as ViewerActivity
+        waitUntil("Viewer not ready"){tagged(view,"viewer_more")!=null}
+        assertNotNull(tagged(view,"gesture_hint"));click(view,"dismiss_gesture");assertNull(tagged(view,"gesture_hint"))
+        click(view,"viewer_display")
+        assertTrue("Point size adjustment should be removed",instrumentation.uiAutomation.rootInActiveWindow.findAccessibilityNodeInfosByText("点大小").isEmpty())
+        screenshot("ux-display-panel.png")
+        dialogClick("颜色");screenshot("ux-color-panel.png");dialogClick("单色")
+        click(view,"viewer_display");dialogClick("坐标轴")
+        click(view,"viewer_display")
+        assertTrue(instrumentation.uiAutomation.rootInActiveWindow.findAccessibilityNodeInfosByText("已关闭").isNotEmpty())
+        dialogClick("标准视角");dialogClick("侧面");click(view,"viewer_reset")
+        click(view,"viewer_more");screenshot("ux-more-panel.png");dialogClick("模型信息")
+        assertTrue("Redundant preview paragraph should be removed",instrumentation.uiAutomation.rootInActiveWindow.findAccessibilityNodeInfosByText("点云预览抽样").isEmpty())
+        screenshot("ux-info-panel.png");dialogClick("关闭")
+        click(view,"viewer_more");dialogClick("操作帮助");dialogClick("知道了")
+        screenshot("ux-viewer.png")
+        val chooser=instrumentation.addMonitor(IntentFilter(Intent.ACTION_CHOOSER),android.app.Instrumentation.ActivityResult(0,null),true)
+        try {
+            click(view,"viewer_more");dialogClick("分享模型");dialogClick("下载完整模型并分享")
+            waitUntil("Complete model should be downloaded and shared directly",90000){repo.file(saved,"original")!=null && instrumentation.checkMonitorHit(chooser,1)}
+            assertEquals(model.getJSONObject("files").getJSONObject("original").getString("sha256"),ModelRepository.sha256(repo.file(saved,"original")!!))
+        } finally {instrumentation.removeMonitor(chooser);instrumentation.runOnMainSync{view.finish()}}
+        val home=instrumentation.startActivitySync(Intent(context,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
+        instrumentation.waitForIdleSync()
+        var labels=emptyList<String>()
+        instrumentation.runOnMainSync{labels=views(home.window.decorView).filterIsInstance<TextView>().map{it.text.toString()}}
+        assertTrue(labels.contains("本地模型"));assertFalse(labels.contains("手机已保存"))
+        screenshot("ux-library.png")
+        instrumentation.runOnMainSync{home.finish()}
     }
 }

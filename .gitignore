@@ -73,6 +73,9 @@ compile_commands.json
 !/applications/mobile_companion/PROTOCOL.md
 !/applications/mobile_companion/THIRD_PARTY.md
 !/applications/mobile_companion/service/requirements-qr.txt
+!/applications/mobile_companion/service/qr_vendor/README.md
+!/applications/mobile_companion/service/qr_vendor/LICENSE-qrcode.txt
+!/applications/mobile_companion/service/qr_vendor/LICENSE-pypng.txt
 /applications/mobile_companion/.gradle/
 /applications/mobile_companion/local.properties
 /applications/mobile_companion/**/*.apk
@@ -102,6 +105,8 @@ compile_commands.json
 !/applications/reconstruction_cpp/reports/T16_CUDA_20261112.md
 !/applications/PST16_CyclicGC/matlab/README_多视角.md
 !/applications/几何精度报告.md
+!/docs/Jetson本地Qwen3.5-4B模型功能与性能测试报告.md
+!/docs/jetson_qwen35_benchmark_20261121.json
 !/applications/**/CMakeLists.txt
 !/drivers/*/CMakeLists.txt
 !/drivers/*/Sample/*.cpp
@@ -139,6 +144,7 @@ compile_commands.json
 !/3Drr-linux-arm64/cmake/cypress/CMakeLists.txt
 !/3Drr-linux-arm64/tests/target/cypress_smoke.c
 !/3Drr-linux-arm64/tests/host/test_gui_deployment.py
+!/3Drr-linux-arm64/tests/host/test_progress_update.py
 !/3Drr-linux-arm64/tests/host/cypress_i2c_lifecycle_test.c
 !/3Drr-linux-arm64/deploy/udev/70-3drr-projector-usb.rules
 !/3Drr-linux-arm64/scripts/install-projector-usb-rule.sh
@@ -159,6 +165,7 @@ compile_commands.json
 !/3Drr-linux-arm64/deploy/gui/run-gui.sh
 !/3Drr-linux-arm64/deploy/gui/org.3drr.Scanner.desktop.in
 !/3Drr-linux-arm64/deploy/gui/install-gui-desktop.sh
+!/3Drr-linux-arm64/deploy/gui/install-progress-update.py
 !/applications/reconstruction_gui/GUI.png
 !/applications/reconstruction_gui/app_icon.rc.in
 /3Drr-linux-arm64/drivers/

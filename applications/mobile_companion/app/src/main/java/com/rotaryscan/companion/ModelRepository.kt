@@ -3,6 +3,7 @@ package com.rotaryscan.companion
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
@@ -16,6 +17,8 @@ import java.security.SecureRandom
 import java.security.cert.X509Certificate
 import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -46,17 +49,29 @@ data class Transfer(val key: String, val name: String, val role: String, var don
                     var total: Long = 0, var status: String = "等待下载", @Volatile var cancelled: Boolean = false,
                     @Volatile var active: Boolean = true)
 
+enum class ConnectionState { NOT_PAIRED, SAVED, CONNECTING, CONNECTED, ERROR }
+
 class ModelRepository private constructor(val context: Context) {
     val executor = Executors.newFixedThreadPool(2)
     private val downloads = Executors.newSingleThreadExecutor()
+    private val aiWorker = Executors.newFixedThreadPool(2)
     private val main = Handler(Looper.getMainLooper())
     val listeners = CopyOnWriteArraySet<() -> Unit>()
+    val progressListeners = CopyOnWriteArraySet<() -> Unit>()
+    private val progressWorker=Executors.newSingleThreadScheduledExecutor()
+    private var progressTask:ScheduledFuture<*>?=null
+    @Volatile private var progressEpoch=0L
+    @Volatile private var progressConnection:HttpsURLConnection?=null
+    @Volatile var hostProgressView=HostProgressView()
+        private set
     val transfers = CopyOnWriteArraySet<Transfer>()
     @Volatile var remote: List<JSONObject> = emptyList()
     @Volatile var connectionStatus = "尚未连接设备"
     val root = File(context.filesDir, "models").apply { mkdirs() }
     private val settings = context.getSharedPreferences("device", Context.MODE_PRIVATE)
     @Volatile var device: Device? = loadDevice()
+        private set
+    @Volatile var connectionState = if(device==null)ConnectionState.NOT_PAIRED else ConnectionState.SAVED
         private set
 
     companion object {
@@ -91,6 +106,8 @@ class ModelRepository private constructor(val context: Context) {
     } catch (_: Exception) { null }
 
     fun pair(candidate: Device, callback: (String?) -> Unit) {
+        stopHostProgress()
+        connectionState=ConnectionState.CONNECTING;connectionStatus="正在连接扫描仪…";notifyChange()
         executor.execute {
             try {
                 val result = request(candidate,"/v1/device")
@@ -98,28 +115,76 @@ class ModelRepository private constructor(val context: Context) {
                 val cipher=Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE,key()) }
                 val encoded=Base64.encodeToString(cipher.iv+cipher.doFinal(candidate.json().toString().toByteArray(Charsets.UTF_8)),Base64.NO_WRAP)
                 check(settings.edit().putString("sealed",encoded).commit()) { "配对信息保存失败" }
-                device=candidate; remote=emptyList(); connectionStatus="已安全连接"
+                device=candidate; remote=emptyList(); connectionState=ConnectionState.CONNECTED;connectionStatus="已连接"
                 main.post { callback(null); notifyChange(); refresh() }
-            } catch (e: Exception) { main.post { callback(friendly(e)) } }
+            } catch (e: Exception) { connectionState=ConnectionState.ERROR;connectionStatus=friendly(e);main.post { callback(friendly(e));notifyChange() } }
         }
     }
     fun unpair() {
+        stopHostProgress()
         transfers.forEach { it.cancelled=true }
-        device=null; remote=emptyList(); connectionStatus="尚未连接设备"; settings.edit().clear().apply(); notifyChange()
+        device=null; remote=emptyList(); connectionState=ConnectionState.NOT_PAIRED;connectionStatus="尚未连接扫描仪"; settings.edit().clear().apply(); notifyChange()
     }
     fun refresh() {
         val selected=device ?: return
-        connectionStatus="正在获取模型…"; notifyChange()
+        connectionState=ConnectionState.CONNECTING;connectionStatus="正在获取模型…"; notifyChange()
         executor.execute {
             try {
                 val data=request(selected,"/v1/models")
                 require(data.getInt("version")==1) { "服务版本不兼容" }
                 val models=data.getJSONArray("models")
                 val items=(0 until models.length()).map { models.getJSONObject(it) }.onEach { validateModel(it) }
-                if(device==selected) { remote=items; connectionStatus="已连接 · ${items.size} 个已发布模型" }
-            } catch(e:Exception) { if(device==selected) connectionStatus=friendly(e) }
+                if(device==selected) { remote=items; connectionState=ConnectionState.CONNECTED;connectionStatus="已连接 · ${items.size} 个模型" }
+            } catch(e:Exception) { if(device==selected) {connectionState=ConnectionState.ERROR;connectionStatus=friendly(e)} }
             notifyChange()
         }
+    }
+
+    @Synchronized fun startHostProgress() {
+        stopHostProgress()
+        val selected=device
+        if(selected==null || connectionState!=ConnectionState.CONNECTED) {
+            hostProgressView=HostProgressView(ProgressConnection.NOT_CONNECTED,message="请先连接设备")
+            main.post{progressListeners.forEach{it()}};return
+        }
+        val epoch=progressEpoch
+        hostProgressView=HostProgressView();main.post{progressListeners.forEach{it()}}
+        progressTask=progressWorker.scheduleWithFixedDelay({
+            if(progressEpoch!=epoch || device!=selected)return@scheduleWithFixedDelay
+            var channel:HttpsURLConnection?=null
+            val next=try {
+                channel=connection(selected,"/v1/host-status").apply{connectTimeout=4000;readTimeout=4000}
+                progressConnection=channel
+                when(val code=channel.responseCode) {
+                    404->HostProgressView(ProgressConnection.UNSUPPORTED,message="这台主机尚不支持重建进度，请更新主机程序")
+                    200->{
+                        val bytes=ByteArrayOutputStream()
+                        channel.inputStream.use{input->val buffer=ByteArray(4096);while(true){val n=input.read(buffer);if(n<0)break;bytes.write(buffer,0,n);require(bytes.size()<=16384){"主机进度数据过大"}}}
+                        val progress=HostProgress.parse(JSONObject(bytes.toString("UTF-8")),selected.id)
+                        HostProgressView(ProgressConnection.ONLINE,progress,receivedAt=SystemClock.elapsedRealtime())
+                    }
+                    else->throw IOException(if(code==401)"连接已失效，请重新连接设备" else "主机响应失败（$code）")
+                }
+            } catch(error:Exception) {
+                val previous=hostProgressView
+                HostProgressView(ProgressConnection.DISCONNECTED,previous.progress,friendly(error),previous.receivedAt)
+            } finally {
+                channel?.disconnect();if(progressConnection===channel)progressConnection=null
+            }
+            main.post {
+                if(progressEpoch==epoch && device==selected) {
+                    hostProgressView=next;progressListeners.forEach{it()}
+                    if(next.connection==ProgressConnection.UNSUPPORTED)progressTask?.cancel(false)
+                }
+            }
+        },0,1,TimeUnit.SECONDS)
+    }
+
+    @Synchronized fun stopHostProgress() {
+        ++progressEpoch;progressTask?.cancel(true);progressTask=null
+        progressConnection?.disconnect();progressConnection=null
+        hostProgressView=HostProgressView()
+        main.post{progressListeners.forEach{it()}}
     }
     private fun validateModel(model: JSONObject) {
         require(model.getString("id").matches(Regex("[a-f0-9]{24}")) && model.getString("revision").matches(Regex("[a-f0-9]{64}"))) { "模型版本信息无效" }
@@ -164,11 +229,108 @@ class ModelRepository private constructor(val context: Context) {
             return JSONObject(content.toString("UTF-8"))
         } finally { connection.disconnect() }
     }
+    private fun requestJson(selected:Device,path:String,method:String="GET",body:JSONObject?=null): Pair<Int,JSONObject> {
+        val conn=connection(selected,path).apply {
+            requestMethod=method; connectTimeout=6000
+            readTimeout=if(method=="POST" && path=="/v1/ai/unload") 45000 else 15000
+        }
+        try {
+            if(body!=null) {
+                conn.doOutput=true
+                conn.setRequestProperty("Content-Type","application/json; charset=utf-8")
+                val bytes=body.toString().toByteArray(Charsets.UTF_8)
+                conn.setFixedLengthStreamingMode(bytes.size)
+                conn.outputStream.use { it.write(bytes) }
+            }
+            val code=conn.responseCode
+            val stream=if(code in 200..299) conn.inputStream else conn.errorStream
+            val content=ByteArrayOutputStream()
+            stream?.use { input ->
+                val bytes=ByteArray(8192)
+                while(true) {
+                    val n=input.read(bytes); if(n<0) break
+                    content.write(bytes,0,n)
+                    require(content.size()<=256*1024) { "AI 响应数据过大" }
+                }
+            }
+            val text=content.toString("UTF-8").trim()
+            val json=if(text.isEmpty()) JSONObject() else try { JSONObject(text) } catch(_:Exception) { JSONObject() }
+            return code to json
+        } finally { conn.disconnect() }
+    }
+    private fun aiErrorText(code:Int,json:JSONObject,notFoundMessage:String): String = when(code) {
+        401 -> "配对已失效，请重新配对设备"
+        404 -> notFoundMessage
+        else -> json.optString("message").takeIf { it.isNotBlank() } ?: "设备响应失败（$code）"
+    }
+    fun fetchAiStatus(callback:(AiStatus?,String?)->Unit) {
+        val selected=device ?: run { main.post { callback(null,"请先连接设备") }; return }
+        aiWorker.execute {
+            try {
+                val (code,json)=requestJson(selected,"/v1/ai/status")
+                if(code!=200) throw IOException(aiErrorText(code,json,"这台主机暂不支持本地 AI 助手，请更新主机服务"))
+                val status=AiStatus.parse(json,selected.id)
+                main.post { callback(status,null) }
+            } catch(e:Exception) { main.post { callback(null,friendly(e)) } }
+        }
+    }
+    fun fetchModelParameters(modelId:String,callback:(ModelParameters?,String?)->Unit) {
+        val selected=device ?: run { main.post { callback(null,"请先连接设备") }; return }
+        if(!modelId.matches(Regex("[a-f0-9]{24}"))) { main.post { callback(null,"模型编号格式无效") }; return }
+        aiWorker.execute {
+            try {
+                val (code,json)=requestJson(selected,"/v1/models/$modelId/parameters")
+                if(code!=200) throw IOException(aiErrorText(code,json,"未找到该模型，或主机服务尚未支持参数查询"))
+                val params=ModelParameters.parse(json)
+                main.post { callback(params,null) }
+            } catch(e:Exception) { main.post { callback(null,friendly(e)) } }
+        }
+    }
+    fun submitAiJob(prompt:String,modelId:String?,history:JSONArray,callback:(AiJob?,String?)->Unit) {
+        val selected=device ?: run { main.post { callback(null,"请先连接设备") }; return }
+        if(!modelId.isNullOrBlank() && !modelId.matches(Regex("[a-f0-9]{24}"))) {
+            main.post { callback(null,"绑定的模型编号无效") }; return
+        }
+        aiWorker.execute {
+            try {
+                val payload=JSONObject().put("prompt",prompt).put("history",history)
+                if(!modelId.isNullOrBlank()) payload.put("model_id",modelId)
+                val (code,json)=requestJson(selected,"/v1/ai/jobs","POST",payload)
+                if(code !in 200..202) throw IOException(aiErrorText(code,json,"这台主机暂不支持本地 AI 助手，请更新主机服务"))
+                val job=AiJob.parse(json,selected.id)
+                main.post { callback(job,null) }
+            } catch(e:Exception) { main.post { callback(null,friendly(e)) } }
+        }
+    }
+    fun pollAiJob(jobId:String,callback:(AiJob?,String?)->Unit) {
+        val selected=device ?: run { main.post { callback(null,"请先连接设备") }; return }
+        if(!jobId.matches(Regex("[a-f0-9]{24}"))) { main.post { callback(null,"AI 任务编号无效") }; return }
+        aiWorker.execute {
+            try {
+                val (code,json)=requestJson(selected,"/v1/ai/jobs/$jobId")
+                if(code!=200) throw IOException(aiErrorText(code,json,"未找到对应的 AI 对话任务"))
+                val job=AiJob.parse(json,selected.id)
+                main.post { callback(job,null) }
+            } catch(e:Exception) { main.post { callback(null,friendly(e)) } }
+        }
+    }
+    fun unloadAiModel(callback:(String?,String?)->Unit) {
+        val selected=device ?: run { main.post { callback(null,"请先连接设备") }; return }
+        aiWorker.execute {
+            try {
+                val (code,json)=requestJson(selected,"/v1/ai/unload","POST",JSONObject())
+                if(code!=200) throw IOException(aiErrorText(code,json,"当前主机暂不支持卸载模型"))
+                val msg=json.optString("message").ifBlank { "本地模型已卸载，内存已释放" }
+                main.post { callback(msg,null) }
+            } catch(e:Exception) { main.post { callback(null,friendly(e)) } }
+        }
+    }
     fun modelKey(model:JSONObject,selected:Device?=device):String = MessageDigest.getInstance("SHA-256")
         .digest(((selected?.id ?: "local")+model.getString("id")+model.getString("revision")).toByteArray()).joinToString(""){"%02x".format(it)}.take(40)
 
     fun download(model:JSONObject,role:String,callback:(File?,String?)->Unit) {
         val selected=device ?: return callback(null,"请先连接 Jetson")
+        if(model.has("device_id") && model.getString("device_id")!=selected.id)return callback(null,"这个模型来自另一台扫描仪，请先连接原扫描仪")
         val key=modelKey(model,selected)
         if(transfers.any { it.key==key && it.role==role && it.active }) return callback(null,"该文件正在下载，请在传输页查看")
         val transfer=Transfer(key,model.optString("name","模型"),role)
@@ -220,14 +382,16 @@ class ModelRepository private constructor(val context: Context) {
                     if(sha256(partial)!=hash) { partial.delete(); throw IOException("文件校验失败，请重新下载") }
                     require(partial.renameTo(target)) { "保存文件失败" }
                 }
-                val saved=JSONObject(model.toString()).put("local_key",key).put("device_name",selected.name)
+                val saved=JSONObject(model.toString()).put("local_key",key).put("device_name",selected.name).put("device_id",selected.id)
                 val old=File(folder,"model.json")
                 if(old.isFile) {
                     val previous=JSONObject(old.readText())
                     for(field in listOf("local_name","note")) if(previous.has(field)) saved.put(field,previous.getString(field))
                 }
                 atomicJson(old,saved)
-                try { ModelThumbnail.write(GeometryReader.read(target),folder) } catch(_:Exception) { /* A thumbnail is optional; the verified original remains available. */ }
+                // Complete as soon as the persisted file has passed SHA-256.
+                // The viewer reuses its parsed geometry for the thumbnail,
+                // avoiding a second full mesh read hidden behind this status.
                 transfer.status="已完成"; transfer.active=false
                 main.post { callback(target,null); notifyChange() }
             } catch(e:Exception) {

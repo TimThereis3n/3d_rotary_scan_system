@@ -33,7 +33,7 @@ class ModelSurface(context: Context) : GLSurfaceView(context), GLSurfaceView.Ren
     @Volatile var panY = 0f
     @Volatile var wireframe = false
     @Volatile var monochrome = false
-    @Volatile var pointSize = 1.2f
+    private val pointSize = 1f
     @Volatile var axes = true
     @Volatile var heightColor = false
     private var lastX = 0f
@@ -46,7 +46,7 @@ class ModelSurface(context: Context) : GLSurfaceView(context), GLSurfaceView.Ren
     })
     init { setEGLContextClientVersion(3); setRenderer(this); renderMode = RENDERMODE_WHEN_DIRTY; preserveEGLContextOnPause = true }
 
-    fun setGeometry(geometry: Geometry) {
+    fun setGeometry(geometry: Geometry,onReady:(()->Unit)?=null) {
         queueEvent {
             mesh = geometry.mesh; count = geometry.count
             val centre = FloatArray(3) { (geometry.bounds[it] + geometry.bounds[it+3]) * .5f }
@@ -58,15 +58,10 @@ class ModelSurface(context: Context) : GLSurfaceView(context), GLSurfaceView.Ren
             indexCount=geometry.indices?.size ?: 0
             indexData=geometry.indices?.let{intBuffer(it)}
             edgeIndices=null
-            edgeData = if (mesh && geometry.indices==null) {
-                val edges=FloatArray(count*18)
-                var target=0
-                for(i in 0 until count step 3) for((a,b) in listOf(0 to 1,1 to 2,2 to 0)) {
-                    normalized.copyInto(edges,target,(i+a)*9,(i+a+1)*9); target+=9
-                    normalized.copyInto(edges,target,(i+b)*9,(i+b+1)*9); target+=9
-                }
-                buffer(edges)
-            } else null
+            // Wireframe buffers are only needed when the user enables them.
+            // Building them eagerly doubles the large STL upload work.
+            edgeData=null
+            post { onReady?.invoke() }
         }
         requestRender()
     }
@@ -109,7 +104,7 @@ class ModelSurface(context: Context) : GLSurfaceView(context), GLSurfaceView.Ren
         Matrix.multiplyMM(temp,0,view,0,model,0); Matrix.multiplyMM(mvp,0,projection,0,temp,0)
         glUniformMatrix4fv(glGetUniformLocation(program,"uMvp"),1,false,mvp,0)
         glUniformMatrix4fv(glGetUniformLocation(program,"uModel"),1,false,model,0)
-        glUniform1f(glGetUniformLocation(program,"uPoint"),pointSize*resources.displayMetrics.density)
+        glUniform1f(glGetUniformLocation(program,"uPoint"),pointSize)
         glUniform1f(glGetUniformLocation(program,"uMono"),if(monochrome)1f else 0f)
         glUniform1f(glGetUniformLocation(program,"uHeightColor"),if(heightColor)1f else 0f)
         glUniform1f(glGetUniformLocation(program,"uMesh"),if(mesh && !wireframe)1f else 0f)
@@ -118,12 +113,19 @@ class ModelSurface(context: Context) : GLSurfaceView(context), GLSurfaceView.Ren
             bind(vertices)
             if(wireframe && edgeIndices==null) {
                 val ids=rawIndices!!;val edges=IntArray(ids.size*2);var at=0
-                for(i in ids.indices step 3)for((a,b) in listOf(0 to 1,1 to 2,2 to 0)){edges[at++]=ids[i+a];edges[at++]=ids[i+b]}
+                val order=intArrayOf(0,1,1,2,2,0)
+                for(i in ids.indices step 3)for(vertex in order)edges[at++]=ids[i+vertex]
                 edgeIndices=intBuffer(edges)
             }
             val indices=if(wireframe)edgeIndices!! else indexData!!
             indices.position(0);glDrawElements(if(wireframe)GL_LINES else GL_TRIANGLES,if(wireframe)indexCount*2 else indexCount,GL_UNSIGNED_INT,indices)
         } else {
+            if(mesh && wireframe && edgeData==null) {
+                val edges=ByteBuffer.allocateDirect(count*18*4).order(ByteOrder.nativeOrder()).asFloatBuffer()
+                val order=intArrayOf(0,1,1,2,2,0)
+                for(i in 0 until count step 3)for(vertex in order)for(axis in 0..8)edges.put(vertices.get((i+vertex)*9+axis))
+                edges.position(0);edgeData=edges
+            }
             bind(if(mesh && wireframe)edgeData ?: vertices else vertices)
             glDrawArrays(if(mesh) { if(wireframe)GL_LINES else GL_TRIANGLES } else GL_POINTS,0,if(mesh && wireframe)count*2 else count)
         }

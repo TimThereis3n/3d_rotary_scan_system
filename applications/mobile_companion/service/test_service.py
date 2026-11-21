@@ -9,11 +9,21 @@ import ssl
 import struct
 import tempfile
 import threading
+import time
 import unittest
 from unittest.mock import patch
 
 import scan_service as service
-from geometry import inspect_model
+from ai_assistant import AiAssistant
+from geometry import inspect_mesh_topology, inspect_model, model_parameters
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+
+def binary_stl_bytes(triangles):
+    chunks = [b"unit test binary stl".ljust(80, b" "), struct.pack("<I", len(triangles))]
+    for a, b, c in triangles:
+        chunks.append(struct.pack("<12fH", 0.0, 0.0, 1.0, *a, *b, *c, 0))
+    return b"".join(chunks)
 
 
 def point_cloud(path, count=3):
@@ -69,6 +79,87 @@ class GeometryTests(unittest.TestCase):
         with self.assertRaises(ValueError):inspect_model(source,self.root/"bad.scn")
         source.write_bytes(b"ply\nformat ascii 1.0\nelement vertex 1\nproperty float x\nproperty float y\nproperty float z\nend_header\nnan 0 0\n")
         with self.assertRaises(ValueError):inspect_model(source,self.root/"nan.scn")
+    def test_mesh_topology_closed_open_and_point_cloud(self):
+        p0,p1,p2,p3=(0.,0.,0.),(10.,0.,0.),(0.,10.,0.),(0.,0.,10.)
+        closed=self.root/"tetra.stl"
+        closed.write_bytes(binary_stl_bytes([(p0,p2,p1),(p0,p1,p3),(p1,p2,p3),(p2,p0,p3)]))
+        topo=inspect_mesh_topology(closed)
+        self.assertTrue(topo["topology_applicable"])
+        self.assertTrue(topo["closed_edge_topology"])
+        self.assertEqual((topo["boundary_edges"],topo["nonmanifold_edges"],topo["inconsistent_winding_edges"]),(0,0,0))
+        self.assertFalse(topo["self_intersections_checked"])
+        self.assertAlmostEqual(topo["volume_cm3"],0.167,places=2)
+        open_mesh=self.root/"open.stl"
+        open_mesh.write_bytes(binary_stl_bytes([(p0,p1,p2)]))
+        open_topo=inspect_mesh_topology(open_mesh)
+        self.assertTrue(open_topo["topology_applicable"])
+        self.assertFalse(open_topo["closed_edge_topology"])
+        self.assertEqual(open_topo["boundary_edges"],3)
+        self.assertFalse(open_topo["self_intersections_checked"])
+        store=self.root/"param-store";openssl=os.environ.get("SCAN_OPENSSL") or shutil.which("openssl")
+        service.initialize(store,openssl)
+        cloud=self.root/"cloud.ply";point_cloud(cloud,12)
+        meta=service.publish(store,cloud,"测试点云","merged",True)
+        params=model_parameters(store,meta["id"])
+        self.assertFalse(params["topology_applicable"])
+        self.assertIsNone(params["closed_edge_topology"])
+        self.assertEqual(params["vertices"],12)
+        self.assertEqual(params["size_xyz_mm"],[11.0,22.0,11.0])
+        self.assertEqual(params["height_axis"],"y")
+        self.assertEqual(params["height_mm"],22.0)
+
+
+def progress_value(now):
+    return {"version":1,"task_id":"test-task","task_name":"多视角重建","state":"running","stage":"reconstructing",
+            "completed_groups":12,"total_groups":24,"current_group":13,"progress_percent":50,"elapsed_seconds":60,
+            "updated_at_ms":now,"detail":"","warning":False,
+            "stages":{
+                "capturing":{"status":"completed","completed":24,"total":24,"current":24,"percent":100},
+                "reconstructing":{"status":"running","completed":12,"total":24,"current":13,"percent":50},
+                "registering":{"status":"running","completed":3,"total":24,"current":4,"percent":12},
+            }}
+
+
+class HostStatusTests(unittest.TestCase):
+    def test_fresh_bounded_summary_and_stale_rejection(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder);path=root/"host_status.json"
+            self.assertEqual(service.host_status(root,50000)["reason"],"not_ready")
+            value=progress_value(49000);value["private_path"]="never expose this"
+            value["stages"]["capturing"]["secret_path"]="also never expose"
+            path.write_text(json.dumps(value),encoding="utf-8")
+            result=service.host_status(root,50000)
+            self.assertTrue(result["available"]);self.assertEqual(result["progress_percent"],50)
+            self.assertNotIn("private_path",result);self.assertEqual(result["age_ms"],1000)
+            self.assertNotIn("secret_path",result["stages"]["capturing"])
+            self.assertEqual(result["stages"]["reconstructing"]["percent"],50)
+            legacy=progress_value(49000);legacy.pop("stages")
+            path.write_text(json.dumps(legacy),encoding="utf-8")
+            legacy_result=service.host_status(root,50000)
+            self.assertTrue(legacy_result["available"]);self.assertNotIn("stages",legacy_result)
+            self.assertEqual(service.host_status(root,70000)["reason"],"stale")
+            self.assertEqual(service.host_status(root,1000)["reason"],"stale")
+    def test_malformed_progress_never_looks_like_idle_or_complete(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder);path=root/"host_status.json"
+            base=progress_value(1000)
+            bad_stages_missing=dict(base,stages={"capturing":base["stages"]["capturing"]})
+            bad_stages_extra=dict(base,stages={**base["stages"],"fusing":base["stages"]["capturing"]})
+            bad_stage_status=dict(base,stages={**base["stages"],"capturing":{**base["stages"]["capturing"],"status":"unknown"}})
+            bad_stage_done=dict(base,stages={**base["stages"],"reconstructing":{**base["stages"]["reconstructing"],"completed":25}})
+            bad_stage_cur=dict(base,stages={**base["stages"],"registering":{**base["stages"]["registering"],"current":25}})
+            bad_stage_pct=dict(base,stages={**base["stages"],"registering":{**base["stages"]["registering"],"percent":101}})
+            bad_stage_bool=dict(base,stages={**base["stages"],"capturing":{**base["stages"]["capturing"],"completed":True}})
+            cases=[[],None,{},dict(base,completed_groups=25),dict(base,completed_groups=True),
+                   dict(base,progress_percent=101),dict(base,task_name="x"*97),dict(base,warning="false"),
+                   dict(base,stages=None),bad_stages_missing,bad_stages_extra,bad_stage_status,
+                   bad_stage_done,bad_stage_cur,bad_stage_pct,bad_stage_bool]
+            for value in cases:
+                path.write_text(json.dumps(value),encoding="utf-8")
+                with self.subTest(value=type(value).__name__):
+                    result=service.host_status(root,1000)
+                    self.assertFalse(result["available"]);self.assertEqual(result["state"],"unavailable")
+            path.write_bytes(b" "*8193);self.assertEqual(service.host_status(root,1000)["reason"],"invalid")
 
 
 class ServiceTests(unittest.TestCase):
@@ -105,10 +196,28 @@ class ServiceTests(unittest.TestCase):
         device=json.loads(self.request("/v1/device")[2])
         self.assertEqual(device["device_id"],self.config["device_id"])
         self.assertNotIn("token",device)
+        self.assertIn("host_progress",device["capabilities"])
+        self.assertIn("host_progress_stages",device["capabilities"])
         models=json.loads(self.request("/v1/models")[2])["models"]
         self.assertEqual(models[0]["id"],self.model["id"])
         self.assertEqual(models[0]["unit"],"mm")
         self.assertNotIn(str(self.source),json.dumps(models))
+    def test_authenticated_read_only_host_progress(self):
+        self.assertEqual(self.request("/v1/host-status",authorized=False)[0],401)
+        path=self.store/"host_status.json"
+        try:
+            value=progress_value(int(time.time()*1000));value["backend_arguments"]="sensitive"
+            service.write_json(path,value)
+            code,headers,body=self.request("/v1/host-status")
+            result=json.loads(body)
+            self.assertEqual(code,200);self.assertEqual(result["device_id"],self.config["device_id"])
+            self.assertEqual(result["completed_groups"],12);self.assertNotIn("sensitive",body.decode())
+            self.assertEqual(result["stages"]["registering"]["completed"],3)
+            self.assertEqual(headers["Cache-Control"],"no-store")
+            self.assertEqual(self.request("/v1/host-status",method="HEAD")[2],b"")
+            self.assertEqual(self.request("/v1/host-status",method="POST")[0],501)
+        finally:
+            path.unlink(missing_ok=True)
     def test_ten_downloads_are_exact(self):
         for _ in range(10):
             status,headers,body=self.request(self.model["files"]["original"]["path"])
@@ -162,6 +271,147 @@ class ServiceTests(unittest.TestCase):
             service.write_json(self.store/"config.json",changed)
             self.assertEqual(self.request("/v1/models")[0],401)
         finally:service.write_json(self.store/"config.json",current)
+    def test_model_parameters_endpoint_and_unconfigured_ai_status(self):
+        self.assertEqual(self.request(f"/v1/models/{self.model['id']}/parameters",authorized=False)[0],401)
+        self.assertEqual(self.request("/v1/models/"+("0"*24)+"/parameters")[0],404)
+        code,_,body=self.request(f"/v1/models/{self.model['id']}/parameters")
+        self.assertEqual(code,200)
+        params=json.loads(body)
+        self.assertEqual(params["id"],self.model["id"])
+        self.assertEqual(params["vertices"],500)
+        self.assertFalse(params["topology_applicable"])
+        self.assertNotIn(str(self.source),body.decode())
+
+
+class AiAssistantServiceTests(unittest.TestCase):
+    def _tls_server(self, store, ai):
+        server=service.ModelServer(("127.0.0.1",0),store,ai=ai)
+        context=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(store/"cert.pem",store/"key.pem")
+        server.socket=context.wrap_socket(server.socket,server_side=True)
+        thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+        return server,thread
+
+    def _https_json(self, port, token, method, path, body=None, authorized=True):
+        connection=http.client.HTTPSConnection("127.0.0.1",port,context=ssl._create_unverified_context(),timeout=5)
+        headers={"Authorization":"Bearer "+token} if authorized else {}
+        payload=None
+        if body is not None:
+            payload=json.dumps(body,ensure_ascii=False).encode("utf-8")
+            headers["Content-Type"]="application/json"
+        connection.request(method,path,body=payload,headers=headers)
+        res=connection.getresponse();raw=res.read();status=res.status;connection.close()
+        return status,json.loads(raw) if raw else {}
+
+    def test_unconfigured_and_configured_tool_roundtrip_guards_and_unload(self):
+        temp=tempfile.TemporaryDirectory();self.addCleanup(temp.cleanup)
+        root=Path(temp.name);store=root/"store"
+        openssl=os.environ.get("SCAN_OPENSSL") or shutil.which("openssl")
+        config=service.initialize(store,openssl)
+        p0,p1,p2,p3=(0.,0.,0.),(10.,0.,0.),(0.,10.,0.),(0.,0.,10.)
+        mesh_path=root/"tetra.stl"
+        mesh_path.write_bytes(binary_stl_bytes([(p0,p2,p1),(p0,p1,p3),(p1,p2,p3),(p2,p0,p3)]))
+        mesh_model=service.publish(store,mesh_path,"闭合四面体","mesh",True)
+
+        # 1) Unconfigured AI server hides ai_assistant capability and rejects jobs with 503.
+        unconfigured_ai=AiAssistant(store,service.host_status,{},configured_override=False)
+        unconfigured_srv,unconfigured_thread=self._tls_server(store,unconfigured_ai)
+        try:
+            _,dev=self._https_json(unconfigured_srv.server_port,config["token"],"GET","/v1/device")
+            self.assertNotIn("ai_assistant",dev["capabilities"])
+            self.assertIn("model_parameters",dev["capabilities"])
+            code,status=self._https_json(unconfigured_srv.server_port,config["token"],"GET","/v1/ai/status")
+            self.assertEqual(code,200);self.assertFalse(status["available"]);self.assertEqual(status["runtime_state"],"unavailable")
+            code,err=self._https_json(unconfigured_srv.server_port,config["token"],"POST","/v1/ai/jobs",{"prompt":"尺寸多少？"})
+            self.assertEqual(code,503);self.assertEqual(err["error"],"ai_unavailable")
+        finally:
+            unconfigured_srv.shutdown();unconfigured_srv.server_close();unconfigured_thread.join()
+
+        # 2) Mock loopback OpenAI-compatible LLM server.
+        state={"healthy":False,"started":0,"stopped":0,"seen_tool_payload":None,"seen_system":None}
+        class MockLlmHandler(BaseHTTPRequestHandler):
+            def log_message(self, *_): pass
+            def do_GET(self):
+                if self.path=="/health":
+                    body=json.dumps({"status":"ok"}).encode()
+                    self.send_response(200);self.send_header("Content-Type","application/json");self.send_header("Content-Length",str(len(body)));self.end_headers();self.wfile.write(body)
+                else:
+                    self.send_error(404)
+            def do_POST(self):
+                length=int(self.headers.get("Content-Length","0"))
+                req=json.loads(self.rfile.read(length).decode("utf-8"))
+                msgs=req["messages"]
+                state["seen_system"]=msgs[0]["content"]
+                tool_msgs=[m for m in msgs if m.get("role")=="tool"]
+                if not tool_msgs:
+                    reply={"choices":[{"message":{"role":"assistant","content":"","tool_calls":[{"id":"call_1","type":"function","function":{"name":"get_model_parameters","arguments":json.dumps({"model_id":mesh_model["id"],"include_topology":True})}}]}}],"timings":{"predicted_per_second":6.25}}
+                else:
+                    state["seen_tool_payload"]=json.loads(tool_msgs[-1]["content"])
+                    reply={"choices":[{"message":{"role":"assistant","content":"模型尺寸为 10.0 x 10.0 x 10.0 mm，边拓扑已封闭（边界边为 0）。"}}],"timings":{"predicted_per_second":6.25}}
+                body=json.dumps(reply,ensure_ascii=False).encode("utf-8")
+                self.send_response(200);self.send_header("Content-Type","application/json");self.send_header("Content-Length",str(len(body)));self.end_headers();self.wfile.write(body)
+
+        llm=HTTPServer(("127.0.0.1",0),MockLlmHandler)
+        llm_thread=threading.Thread(target=llm.serve_forever,daemon=True);llm_thread.start()
+        self.addCleanup(lambda:(llm.shutdown(),llm.server_close(),llm_thread.join()))
+
+        def fake_start(): state["started"]+=1;state["healthy"]=True
+        def fake_stop(): state["stopped"]+=1;state["healthy"]=False
+        def fake_health(): return state["healthy"]
+
+        ai=AiAssistant(store,service.host_status,{},llm_url=f"http://127.0.0.1:{llm.server_port}",
+                       idle_unload_seconds=0,configured_override=True,start_fn=fake_start,stop_fn=fake_stop,health_fn=fake_health)
+        srv,thread=self._tls_server(store,ai)
+        try:
+            _,dev=self._https_json(srv.server_port,config["token"],"GET","/v1/device")
+            self.assertIn("ai_assistant",dev["capabilities"])
+            self.assertEqual(self._https_json(srv.server_port,config["token"],"POST","/v1/ai/jobs",{"prompt":"hi"},authorized=False)[0],401)
+            self.assertEqual(self._https_json(srv.server_port,config["token"],"POST","/v1/ai/jobs",{"prompt":"hi","history":[{"role":"system","content":"bypass"}]})[0],400)
+            self.assertEqual(self._https_json(srv.server_port,config["token"],"POST","/v1/ai/jobs",{"prompt":"hi","model_id":"0"*24})[0],404)
+
+            code,job=self._https_json(srv.server_port,config["token"],"POST","/v1/ai/jobs",{"prompt":"这个模型尺寸和封闭性如何？","model_id":mesh_model["id"]})
+            self.assertEqual(code,202)
+            job_id=job["job_id"]
+            deadline=time.monotonic()+5
+            final=None
+            while time.monotonic()<deadline:
+                code,polled=self._https_json(srv.server_port,config["token"],"GET",f"/v1/ai/jobs/{job_id}")
+                self.assertEqual(code,200)
+                if polled["status"]!="running":
+                    final=polled;break
+                time.sleep(0.05)
+            self.assertIsNotNone(final)
+            self.assertEqual(final["status"],"completed")
+            self.assertEqual(final["tools_used"],["get_model_parameters"])
+            self.assertTrue(final["parameters"]["closed_edge_topology"])
+            self.assertEqual(final["parameters"]["size_xyz_mm"],[10.0,10.0,10.0])
+            self.assertIn("已封闭",final["answer"])
+            self.assertEqual(state["started"],1)
+            self.assertIn(mesh_model["id"],state["seen_system"])
+            self.assertTrue(state["seen_tool_payload"]["closed_edge_topology"])
+
+            # Mesh parameter endpoint returns exact geometry + topology too.
+            code,mesh_params=self._https_json(srv.server_port,config["token"],"GET",f"/v1/models/{mesh_model['id']}/parameters")
+            self.assertEqual(code,200);self.assertTrue(mesh_params["closed_edge_topology"])
+
+            # Busy host scan/reconstruction blocks AI requests cleanly without waking start_fn.
+            status_path=store/"host_status.json"
+            service.write_json(status_path,progress_value(int(time.time()*1000)))
+            try:
+                _,st=self._https_json(srv.server_port,config["token"],"GET","/v1/ai/status")
+                self.assertEqual(st["runtime_state"],"blocked");self.assertFalse(st["available"])
+                code,busy_err=self._https_json(srv.server_port,config["token"],"POST","/v1/ai/jobs",{"prompt":"能查吗"})
+                self.assertEqual(code,409);self.assertEqual(busy_err["error"],"host_busy")
+                self.assertEqual(state["started"],1)
+            finally:
+                status_path.unlink(missing_ok=True)
+
+            # Manual unload stops model and reports stopped state.
+            code,unload_res=self._https_json(srv.server_port,config["token"],"POST","/v1/ai/unload",{})
+            self.assertEqual(code,200);self.assertEqual(unload_res["runtime_state"],"stopped")
+            self.assertEqual(state["stopped"],1)
+        finally:
+            srv.shutdown();srv.server_close();thread.join()
 
 
 if __name__=="__main__":unittest.main()

@@ -10,13 +10,39 @@ UTF-8 JSON，扩展名 `.scanpair`。字段：`version`（1）、`address`（HTT
 
 | 方法与路径 | 返回 |
 | --- | --- |
-| GET /v1/device | version、device_id、name；不包含密钥 |
+| GET /v1/device | version、device_id、name、可选 capabilities；不包含密钥 |
+| GET /v1/host-status | 当前 GUI 主机任务的只读汇总，含 device_id；不返回日志或命令行 |
 | GET /v1/models | version、models 数组；仅包含已发布完整快照 |
+| GET /v1/models/{id}/parameters | 已发布模型的只读实测几何参数及（对网格）边拓扑统计 |
 | GET /v1/models/{id}/files/original | 完整原件字节 |
 | GET /v1/models/{id}/files/preview | 有界 SCN1 显示预览 |
 | HEAD 同上文件路径 | 文件响应头，不发送正文 |
+| GET /v1/ai/status | 本地 AI 模型（如 Jetson Qwen3.5-4B）运行与可用状态 |
+| POST /v1/ai/jobs | 提交只读问答任务，返回 202 与 job_id（扫描/重建期间返回 409 互斥拒绝） |
+| GET /v1/ai/jobs/{job_id} | 轮询问答任务阶段、回答正文、真实工具调用记录与附带结构化参数 |
+| POST /v1/ai/unload | 手动释放本机 AI 模型进程占用内存 |
 
 无写文件、删除模型、原始目录浏览、扫描启动、打印控制或凭据回传接口。未配对401；未知路径404；无效范围416；并发超限503；快照长度异常409。文件 ID 仅24位十六进制，角色仅 original/preview。初版最多8个并行请求处理，单个连接20秒读写超时。
+
+## 模型参数与本地 AI 只读助手（可选能力 model_parameters / ai_assistant）
+
+支持模型参数接口时 `/v1/device` 的 `capabilities` 包含 `model_parameters`；当本机已部署受控 `llama-server` 与模型权重时同时包含 `ai_assistant`。
+
+- `GET /v1/models/{id}/parameters` 返回 `unit: "mm"`、`height_axis: "y"`、`size_xyz_mm`、`bbox_min_mm`、`bbox_max_mm`、`vertices`、`faces`、`file_name`、`file_size_bytes`，以及网格边拓扑结果（`topology_applicable`、`closed_edge_topology`、`boundary_edges`、`nonmanifold_edges`、`inconsistent_winding_edges`、`degenerate_faces`、`signed_volume_mm3`、`volume_cm3`、`self_intersections_checked: false`）。仅作只读检查，不包含自交检测或可打印保证。
+- `POST /v1/ai/jobs` 请求体上限 16 KiB，仅接受 `prompt`（1–1000 字符）、可选 24 位 `model_id` 与最多 6 条仅含 `user`/`assistant` 角色的 `history`。服务端在 `host_status.json` 显示主机处于 `running`/`stopping` 时拒绝启动 AI（409 `host_busy`）；同一时刻仅允许 1 个进行中的 AI 任务（409 `ai_busy`）。`llama-server` 仅绑定回环 `127.0.0.1:18888`，空闲 10 分钟后自动卸载，亦可经 `POST /v1/ai/unload` 手动释放。
+- 本地 AI 工具白名单仅限 `list_models`、`get_model_parameters` 与 `get_host_status`，严禁改写模型或回传本机路径。
+
+## 主机进度（可选能力 host_progress / host_progress_stages）
+
+支持本能力时 `/v1/device` 的 `capabilities` 包含 `host_progress`（支持分阶段明细时同时包含 `host_progress_stages`）。`GET/HEAD /v1/host-status` 使用同一 HTTPS 证书指纹与 Bearer 鉴权，响应 `Cache-Control: no-store`。旧主机返回404时客户端提示更新，不影响原有模型下载。
+
+GUI 每秒原子写入同一私有发布目录的 `host_status.json`；接口最多读取8 KiB，验证版本、状态、数值范围和文本长度，只返回白名单。响应包含 `version:1`、`device_id`、`available`。不可用时 `reason` 为 `not_ready`、`stale` 或 `invalid`；心跳超过10秒或明显来自未来视为过期，不能显示为实时状态。
+
+可用时字段为 `task_id`、`task_name`、`state`（idle/running/stopping/completed/stopped/failed）、`stage`（idle/capturing/reconstructing/registering/fusing/cleaning）、`completed_groups`、`total_groups`、`current_group`、`progress_percent`、`elapsed_seconds`、`age_ms`、`detail`、`warning`，以及可选 `stages` 对象。`updated_at_ms` 仅用于本机文件心跳校验。任务 ID 在新任务开始时重置；停止、失败和完成均保留终态及固定耗时，停止请求本身仅表示 stopping。`detail` 只包含受控提示，禁止回传原始日志、参数、文件路径、凭据。
+
+`stages`（支持 `host_progress_stages` 时提供）包含 `capturing`、`reconstructing`、`registering` 三个键，每个键包含 `status`（idle/waiting/running/completed/stopped/failed/not_applicable）、`completed`、`total`、`current`（0..1,000,000，`completed <= total` 且 `current <= total`）及 `percent`（null 或 0..100 整数）。不支持 `stages` 的旧主机仍通过验证，客户端按顶层 `stage` 与计数向后兼容映射。
+
+`progress_percent` 为真实分组完成比例（0～100），仅表示该分组阶段进度；配准、融合、自动清理没有准确比例时为 null，不能伪造全流程百分比。完成为100%，不把停止视为完成。手机只查询已连接设备，每秒轮询，连接切换清空旧值；断线标记上次状态，页面离开或进入后台停止请求。该接口不控制任务，也不涉及打印。
 
 ## 模型元数据
 

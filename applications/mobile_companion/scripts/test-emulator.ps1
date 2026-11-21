@@ -24,7 +24,7 @@ $resultPath=Join-Path $moduleRoot 'build/instrumented-results.log'
 & $adbPath -s $Serial shell am instrument -w -e pairingBase64 $encoded com.rotaryscan.companion.test/androidx.test.runner.AndroidJUnitRunner *> $resultPath
 if ($LASTEXITCODE -ne 0) { throw 'Instrumentation command failed; inspect local result log.' }
 $results=Get-Content -LiteralPath $resultPath -Raw
-if ($results -notmatch 'OK \(5 tests\)' -or $results -match 'FAILURES|INSTRUMENTATION_FAILED') { throw 'Instrumented tests failed; inspect build/instrumented-results.log.' }
+if ($results -notmatch 'OK \(8 tests\)' -or $results -match 'FAILURES|INSTRUMENTATION_FAILED') { throw 'Instrumented tests failed; inspect build/instrumented-results.log.' }
 & $adbPath -s $Serial pull /sdcard/Android/data/com.rotaryscan.companion/files/verification "$moduleRoot/build/"
 if ($LASTEXITCODE -ne 0) { throw 'Could not retrieve verification screenshots.' }
-Write-Output 'Android16 instrumentation passed: 5 tests. Pairing credentials were not logged.'
+Write-Output 'Android16 instrumentation passed: 8 tests. Pairing credentials were not logged.'

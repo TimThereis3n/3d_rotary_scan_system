@@ -72,6 +72,16 @@ class GeometryReaderTest {
         file.writeText(file.readText().replace("vertex 10 0 0","vertex NaN 0 0"))
         assertThrows(IllegalArgumentException::class.java){GeometryReader.read(file)}
     }
+    @Test fun asciiStlWhitespaceExponentAndIncompleteTriangle()=temporary("stl") { file ->
+        file.writeText("solid model\n facet normal 0 0 1\n outer loop\n\tVERTEX\t0\t0\t0\n vertex 1e1 0 0\n vertex 0 1.0E1 0\n endloop\n endfacet\nendsolid model")
+        val geometry=GeometryReader.read(file)
+        assertEquals(1,geometry.sourceFaces);assertEquals(3,geometry.count)
+        assertArrayEquals(floatArrayOf(10f,10f,0f),geometry.dimensions,0f)
+        file.appendText("\nvertex 0 0 1\n")
+        assertThrows(IllegalArgumentException::class.java){GeometryReader.read(file)}
+        file.writeText("vertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nvertex\n")
+        assertThrows(IllegalArgumentException::class.java){GeometryReader.read(file)}
+    }
     @Test fun displaySamplingKeepsFullDataBounds()=temporary("ply") { file ->
         val count=200_001
         file.bufferedWriter().use { out->

@@ -14,6 +14,8 @@
             </intent-filter>
         </activity>
         <activity android:name=".ViewerActivity" android:exported="false" />
+        <activity android:name=".HostProgressActivity" android:exported="false" />
+        <activity android:name=".AiAssistantActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".QrScannerActivity" android:exported="false" />
         <provider android:name=".ModelFileProvider" android:authorities="com.rotaryscan.companion.files"
             android:exported="false" android:grantUriPermissions="true" />

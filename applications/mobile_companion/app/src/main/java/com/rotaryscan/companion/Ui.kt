@@ -26,6 +26,19 @@ object Ui {
         setOnClickListener { action() }
     }
     fun column(context:Context)=LinearLayout(context).apply { orientation=LinearLayout.VERTICAL }
+    fun link(context:Context,label:String,action:()->Unit)=text(context,label,13f,teal,true).apply {
+        gravity=Gravity.CENTER;setPadding(dp(context,8),dp(context,14),dp(context,8),dp(context,14))
+        isClickable=true;isFocusable=true;setOnClickListener{action()}
+    }
+    fun step(context:Context,number:Int,title:String,description:String)=row(context).apply {
+        val badge=text(context,number.toString(),14f,teal,true).apply{gravity=Gravity.CENTER;background=background(Color.rgb(231,243,238),dp(context,30))}
+        addView(badge,LinearLayout.LayoutParams(dp(context,32),dp(context,32)))
+        val content=column(context).apply {
+            setPadding(dp(context,12),0,0,0);addView(text(context,title,14f,ink,true))
+            addView(text(context,description,12f,muted),margin(context,top=4))
+        }
+        addView(content,LinearLayout.LayoutParams(0,-2,1f))
+    }
     fun row(context:Context)=LinearLayout(context).apply { orientation=LinearLayout.HORIZONTAL; gravity=Gravity.CENTER_VERTICAL }
     fun margin(context:Context,width:Int=ViewGroup.LayoutParams.MATCH_PARENT,height:Int=ViewGroup.LayoutParams.WRAP_CONTENT,top:Int=10)=LinearLayout.LayoutParams(width,height).apply { topMargin=dp(context,top) }
     fun Activity.insets(view:View,dark:Boolean=false) {
