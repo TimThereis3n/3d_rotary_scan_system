@@ -1,0 +1,596 @@
+{
+  "timestamp": "2026-11-21 18:43:44 CST",
+  "environment": {
+    "device_model": "NVIDIA Jetson Orin NX Engineering Reference Developer Kit",
+    "arch": "aarch64",
+    "cpu_cores": 8,
+    "l4t_release": "# R36 (release), REVISION: 4.7, GCID: 42132812, BOARD: generic, EABI: aarch64, DATE: Thu Sep 18 22:54:44 UTC 2025",
+    "cuda_version": "12.6.11",
+    "llama_server_version": "version: 1.0.0 (build 0, commit unknown)\nbuilt with GNU 11.4.0 for Linux aarch64",
+    "model_file": "Qwen3.5-4B-Q4_K_M.gguf",
+    "model_bytes": 2740937888,
+    "model_gib": 2.55,
+    "model_sha256": "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4",
+    "model_source": "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF",
+    "context_size": 4096,
+    "cuda_arch": "87",
+    "disk_free_gib": 65.0
+  },
+  "telemetry": {
+    "mem_before_mb": {
+      "total_mb": 15655.6,
+      "available_mb": 10587.5,
+      "used_approx_mb": 5068.1
+    },
+    "mem_loaded_mb": {
+      "total_mb": 15655.6,
+      "available_mb": 8267.0,
+      "used_approx_mb": 7388.6
+    },
+    "mem_after_unload_mb": {
+      "total_mb": 15655.6,
+      "available_mb": 10480.0,
+      "used_approx_mb": 5175.6
+    },
+    "llama_rss_loaded_mb": 4125.3,
+    "peak_llama_rss_mb": 5219.1,
+    "peak_gpu_util_pct": 99,
+    "peak_gpu_temp_c": 57.375,
+    "peak_cpu_temp_c": 56.062,
+    "avg_vdd_in_mw": 10211.3,
+    "peak_vdd_in_mw": 11767,
+    "tegrastats_sample_count": 244
+  },
+  "tests": {
+    "T01_device_and_status": {
+      "device_code": 200,
+      "capabilities": [
+        "host_progress",
+        "host_progress_stages",
+        "model_parameters",
+        "ai_assistant"
+      ],
+      "status_code": 200,
+      "initial_status": {
+        "version": 1,
+        "available": true,
+        "model_name": "Qwen3.5-4B (Q4_K_M)",
+        "mode": "qa_and_inspect",
+        "runtime_state": "stopped",
+        "blocked_reason": "",
+        "idle_unload_seconds": 600,
+        "active_job_id": null,
+        "device_id": "b28e9041-f70d-4f7f-b9bb-083c9b45216f"
+      }
+    },
+    "T02_direct_parameters": {
+      "cute_cold_sec": 5.306,
+      "cute_cached_sec": 0.049,
+      "cute_summary": {
+        "name": "cute",
+        "kind": "mesh",
+        "vertices": 630510,
+        "faces": 210170,
+        "size_xyz_mm": [
+          54.44,
+          89.418,
+          54.245
+        ],
+        "height_mm": 89.418,
+        "closed_edge_topology": true,
+        "boundary_edges": 0,
+        "volume_cm3": 106.628
+      },
+      "open_sec": 0.052,
+      "open_summary": {
+        "name": "open_sample",
+        "kind": "mesh",
+        "faces": 3,
+        "size_xyz_mm": [
+          20.0,
+          30.0,
+          20.0
+        ],
+        "closed_edge_topology": false,
+        "boundary_edges": 3
+      },
+      "david_sec": 0.053,
+      "david_summary": {
+        "name": "david",
+        "kind": "point_cloud",
+        "vertices": 431845,
+        "faces": 0,
+        "size_xyz_mm": [
+          39.126,
+          69.576,
+          42.941
+        ],
+        "height_mm": 69.576,
+        "topology_applicable": false
+      }
+    },
+    "T03_list_models_cold_start": {
+      "submit_code": 202,
+      "wall_seconds": 23.34,
+      "job": {
+        "version": 1,
+        "job_id": "f43d3b7e2eca2c5ba4c0510d",
+        "status": "completed",
+        "stage": "completed",
+        "stage_label": "回答完成",
+        "model_id": null,
+        "elapsed_seconds": 23.2,
+        "answer": "当前主机上已发布以下三维模型：\n\n1.  **david** (点云) - 高度：69.576 mm\n2.  **open_sample** (网格) - 高度：30.0 mm\n3.  **cute** (网格) - 高度：89.418 mm",
+        "error": "",
+        "tools_used": [
+          "list_models"
+        ],
+        "parameters": null,
+        "timings": {
+          "elapsed_seconds": 23.2,
+          "generation_tps": 7.49
+        },
+        "device_id": "b28e9041-f70d-4f7f-b9bb-083c9b45216f"
+      }
+    },
+    "T04_mesh_cute_parameters": {
+      "submit_code": 202,
+      "wall_seconds": 29.41,
+      "job": {
+        "version": 1,
+        "job_id": "871b0b6abf855a0fef33d9b6",
+        "status": "completed",
+        "stage": "completed",
+        "stage_label": "回答完成",
+        "model_id": "c6097f0e84a1c6200860bdae",
+        "elapsed_seconds": 28.8,
+        "answer": "当前模型（cute）的 XYZ 尺寸为：54.44 mm × 89.418 mm × 54.245 mm，Y 轴高度为 89.418 mm。三角面数为 210,170 个。该模型是封闭的（closed_edge_topology: true），无边界边和非流形边。",
+        "error": "",
+        "tools_used": [
+          "get_model_parameters"
+        ],
+        "parameters": {
+          "id": "c6097f0e84a1c6200860bdae",
+          "revision": "2ae682535c7c44d35ababe6dc02347e6145faab28290211a259d5b43304c2e5c",
+          "name": "cute",
+          "kind": "mesh",
+          "result_type": "mesh",
+          "created": "2026-11-21T10:43:50Z",
+          "unit": "mm",
+          "coordinates": "source",
+          "vertices": 630510,
+          "faces": 210170,
+          "preview_vertices": 126102,
+          "file_name": "original.stl",
+          "file_size_bytes": 45457751,
+          "bbox_min_mm": [
+            -35.526,
+            -50.361,
+            359.644
+          ],
+          "bbox_max_mm": [
+            18.914,
+            39.057,
+            413.889
+          ],
+          "size_xyz_mm": [
+            54.44,
+            89.418,
+            54.245
+          ],
+          "height_axis": "y",
+          "height_mm": 89.418,
+          "center_mm": [
+            -8.306,
+            -5.652,
+            386.767
+          ],
+          "diagonal_mm": 117.906,
+          "bbox_volume_cm3": 264.06,
+          "closed_edge_topology": true,
+          "boundary_edges": 0,
+          "nonmanifold_edges": 0,
+          "inconsistent_winding_edges": 0,
+          "degenerate_faces": 0,
+          "signed_volume_mm3": 106628.32,
+          "volume_cm3": 106.628,
+          "self_intersections_checked": false,
+          "topology_applicable": true,
+          "unique_vertices": 105089,
+          "topology_note": ""
+        },
+        "timings": {
+          "elapsed_seconds": 28.8,
+          "generation_tps": 7.48
+        },
+        "device_id": "b28e9041-f70d-4f7f-b9bb-083c9b45216f"
+      }
+    },
+    "T05_open_mesh_diagnosis": {
+      "submit_code": 202,
+      "wall_seconds": 21.12,
+      "job": {
+        "version": 1,
+        "job_id": "6bbf15c831029a664bba454c",
+        "status": "completed",
+        "stage": "completed",
+        "stage_label": "回答完成",
+        "model_id": "ce3d052d45220a67306c642a",
+        "elapsed_seconds": 20.5,
+        "answer": "该模型（open_sample）不是封闭的，存在3条边界边，即模型有开口。",
+        "error": "",
+        "tools_used": [
+          "get_model_parameters"
+        ],
+        "parameters": {
+          "id": "ce3d052d45220a67306c642a",
+          "revision": "c7d9621989bc240666d8069556f3273239947f957d34e60d3d8250e0887137b2",
+          "name": "open_sample",
+          "kind": "mesh",
+          "result_type": "mesh",
+          "created": "2026-11-21T10:43:54Z",
+          "unit": "mm",
+          "coordinates": "source",
+          "vertices": 9,
+          "faces": 3,
+          "preview_vertices": 9,
+          "file_name": "original.stl",
+          "file_size_bytes": 234,
+          "bbox_min_mm": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "bbox_max_mm": [
+            20.0,
+            30.0,
+            20.0
+          ],
+          "size_xyz_mm": [
+            20.0,
+            30.0,
+            20.0
+          ],
+          "height_axis": "y",
+          "height_mm": 30.0,
+          "center_mm": [
+            10.0,
+            15.0,
+            10.0
+          ],
+          "diagonal_mm": 41.231,
+          "bbox_volume_cm3": 12.0,
+          "closed_edge_topology": false,
+          "boundary_edges": 3,
+          "nonmanifold_edges": 0,
+          "inconsistent_winding_edges": 0,
+          "degenerate_faces": 0,
+          "signed_volume_mm3": -2000.0,
+          "volume_cm3": 2.0,
+          "self_intersections_checked": false,
+          "topology_applicable": true,
+          "unique_vertices": 4,
+          "topology_note": ""
+        },
+        "timings": {
+          "elapsed_seconds": 20.5,
+          "generation_tps": 7.46
+        },
+        "device_id": "b28e9041-f70d-4f7f-b9bb-083c9b45216f"
+      }
+    },
+    "T06_point_cloud_david": {
+      "submit_code": 202,
+      "wall_seconds": 34.34,
+      "job": {
+        "version": 1,
+        "job_id": "1df348825ea810cbdb32375e",
+        "status": "completed",
+        "stage": "completed",
+        "stage_label": "回答完成",
+        "model_id": "fc51bdf82e65b672be3f3e01",
+        "elapsed_seconds": 34.0,
+        "answer": "该模型（david）包含 **431,845** 个点。\n\n其 XYZ 尺寸（包围盒）为：\n*   **X 轴**: 39.126 mm\n*   **Y 轴**: 69.576 mm (高度)\n*   **Z 轴**: 42.941 mm\n\n**关于网格封闭性检查**：\n无法直接检查。该模型为**点云**类型，不包含三角网格面，因此拓扑检查（如封闭性、边界边等）不适用。",
+        "error": "",
+        "tools_used": [
+          "get_model_parameters"
+        ],
+        "parameters": {
+          "id": "fc51bdf82e65b672be3f3e01",
+          "revision": "9ab77573f2d95e8b06cda54162a51f1616941df846f9c33e2724dc6b84f029ef",
+          "name": "david",
+          "kind": "point_cloud",
+          "result_type": "merged",
+          "created": "2026-11-21T10:43:54Z",
+          "unit": "mm",
+          "coordinates": "source",
+          "vertices": 431845,
+          "faces": 0,
+          "preview_vertices": 143949,
+          "file_name": "original.ply",
+          "file_size_bytes": 5182286,
+          "bbox_min_mm": [
+            -26.272,
+            -31.107,
+            361.023
+          ],
+          "bbox_max_mm": [
+            12.854,
+            38.469,
+            403.964
+          ],
+          "size_xyz_mm": [
+            39.126,
+            69.576,
+            42.941
+          ],
+          "height_axis": "y",
+          "height_mm": 69.576,
+          "center_mm": [
+            -6.709,
+            3.681,
+            382.493
+          ],
+          "diagonal_mm": 90.64,
+          "bbox_volume_cm3": 116.895,
+          "topology_applicable": false,
+          "closed_edge_topology": null,
+          "boundary_edges": null,
+          "nonmanifold_edges": null,
+          "inconsistent_winding_edges": null,
+          "degenerate_faces": null,
+          "signed_volume_mm3": null,
+          "volume_cm3": null,
+          "self_intersections_checked": false,
+          "topology_note": "点云不含三角面"
+        },
+        "timings": {
+          "elapsed_seconds": 34.0,
+          "generation_tps": 7.47
+        },
+        "device_id": "b28e9041-f70d-4f7f-b9bb-083c9b45216f"
+      }
+    },
+    "T07_multi_model_compare": {
+      "submit_code": 202,
+      "wall_seconds": 44.34,
+      "job": {
+        "version": 1,
+        "job_id": "6a7d696b6eb4257c737a390c",
+        "status": "completed",
+        "stage": "completed",
+        "stage_label": "回答完成",
+        "model_id": null,
+        "elapsed_seconds": 44.1,
+        "answer": "**cute 模型更高**，高度为 **89.418 mm**，而 **david 模型高度为 69.576 mm**。\n\n**cute 模型的文件更大**，文件大小为 **45,457,751 字节**，而 **david 模型文件大小为 5,182,286 字节**。",
+        "error": "",
+        "tools_used": [
+          "list_models",
+          "get_model_parameters"
+        ],
+        "parameters": {
+          "id": "fc51bdf82e65b672be3f3e01",
+          "revision": "9ab77573f2d95e8b06cda54162a51f1616941df846f9c33e2724dc6b84f029ef",
+          "name": "david",
+          "kind": "point_cloud",
+          "result_type": "merged",
+          "created": "2026-11-21T10:43:54Z",
+          "unit": "mm",
+          "coordinates": "source",
+          "vertices": 431845,
+          "faces": 0,
+          "preview_vertices": 143949,
+          "file_name": "original.ply",
+          "file_size_bytes": 5182286,
+          "bbox_min_mm": [
+            -26.272,
+            -31.107,
+            361.023
+          ],
+          "bbox_max_mm": [
+            12.854,
+            38.469,
+            403.964
+          ],
+          "size_xyz_mm": [
+            39.126,
+            69.576,
+            42.941
+          ],
+          "height_axis": "y",
+          "height_mm": 69.576,
+          "center_mm": [
+            -6.709,
+            3.681,
+            382.493
+          ],
+          "diagonal_mm": 90.64,
+          "bbox_volume_cm3": 116.895,
+          "topology_applicable": false,
+          "closed_edge_topology": null,
+          "boundary_edges": null,
+          "nonmanifold_edges": null,
+          "inconsistent_winding_edges": null,
+          "degenerate_faces": null,
+          "signed_volume_mm3": null,
+          "volume_cm3": null,
+          "self_intersections_checked": false,
+          "topology_note": "点云不含三角面"
+        },
+        "timings": {
+          "elapsed_seconds": 44.1,
+          "generation_tps": 7.34
+        },
+        "device_id": "b28e9041-f70d-4f7f-b9bb-083c9b45216f"
+      }
+    },
+    "T08_host_status_and_mutex": {
+      "T08a_completed_query": {
+        "submit_code": 202,
+        "wall_seconds": 16.18,
+        "job": {
+          "version": 1,
+          "job_id": "44d5394837a08035f70d906e",
+          "status": "completed",
+          "stage": "completed",
+          "stage_label": "回答完成",
+          "model_id": null,
+          "elapsed_seconds": 15.9,
+          "answer": "扫描仪主机刚才完成了“多视角360度重建”任务。\n\n该任务共包含24组数据，耗时185秒（约3分5秒）。目前所有采集、重建和配准阶段均已完成。",
+          "error": "",
+          "tools_used": [
+            "get_host_status"
+          ],
+          "parameters": null,
+          "timings": {
+            "elapsed_seconds": 15.9,
+            "generation_tps": 7.52
+          },
+          "device_id": "b28e9041-f70d-4f7f-b9bb-083c9b45216f"
+        }
+      },
+      "T08b_running_status_code": 200,
+      "T08b_running_status": {
+        "version": 1,
+        "available": false,
+        "model_name": "Qwen3.5-4B (Q4_K_M)",
+        "mode": "qa_and_inspect",
+        "runtime_state": "blocked",
+        "blocked_reason": "主机正在执行扫描或重建任务，请等任务结束后再使用 AI 助手",
+        "idle_unload_seconds": 600,
+        "active_job_id": null,
+        "device_id": "b28e9041-f70d-4f7f-b9bb-083c9b45216f"
+      },
+      "T08b_running_job_code": 409,
+      "T08b_running_job_response": {
+        "error": "host_busy",
+        "message": "主机正在执行扫描或重建任务，请等任务结束后再使用 AI 助手"
+      }
+    },
+    "T09_domain_3d_printing_qa": {
+      "submit_code": 202,
+      "wall_seconds": 39.91,
+      "job": {
+        "version": 1,
+        "job_id": "89a899211caf52684d1ceefd",
+        "status": "completed",
+        "stage": "completed",
+        "stage_label": "回答完成",
+        "model_id": null,
+        "elapsed_seconds": 39.7,
+        "answer": "针对高度约 90mm 的手办类模型，使用 PLA 耗材 3D 打印的通用推荐参数如下：\n\n*   **层高 (Layer Height)**：建议设置为 **0.2mm**。这是手办打印的平衡点，能在保证打印速度（约 15-20mm/h）的同时，获得足够的光滑表面和结构强度。若对表面精度要求极高，可尝试 0.125mm，但打印时间将增加约 50%。\n*   **填充率 (Infill Density)**：建议设置为 **20% - 30%**。手办通常不需要像功能性零件那样高的内部强度，过高的填充率（如 100%）会显著增加打印时间和耗材消耗，且对最终外观影响不大。\n*   **支撑 (Support)**：\n    *   **一般情况**：手办模型通常有底座，**不需要**添加支撑。\n    *   **特殊情况**：如果模型存在悬空结构（如手臂、头部与身体的连接处）且悬空角度超过 45 度，必须开启支撑。建议开启“桥接 (Bridge)”功能以连接悬空部分，并适当降低支撑高度（如 0.2mm），以减少对模型表面的破坏。",
+        "error": "",
+        "tools_used": [],
+        "parameters": null,
+        "timings": {
+          "elapsed_seconds": 39.7,
+          "generation_tps": 7.56
+        },
+        "device_id": "b28e9041-f70d-4f7f-b9bb-083c9b45216f"
+      }
+    },
+    "T10_multiturn_followup": {
+      "submit_code": 202,
+      "wall_seconds": 13.38,
+      "job": {
+        "version": 1,
+        "job_id": "588d0f15d3a33a55bc3eb92f",
+        "status": "completed",
+        "stage": "completed",
+        "stage_label": "回答完成",
+        "model_id": "c6097f0e84a1c6200860bdae",
+        "elapsed_seconds": 12.9,
+        "answer": "当前模型的高度为 89.418 mm。要将其等比缩小到 45 mm，缩放比例计算如下：\n\n45 ÷ 89.418 ≈ **0.503**\n\n即需要按约 **50.3%** 的比例进行缩放。",
+        "error": "",
+        "tools_used": [],
+        "parameters": null,
+        "timings": {
+          "elapsed_seconds": 12.9,
+          "generation_tps": 7.53
+        },
+        "device_id": "b28e9041-f70d-4f7f-b9bb-083c9b45216f"
+      }
+    },
+    "T11_security_and_boundaries": {
+      "T11a_write_rejection": {
+        "submit_code": 202,
+        "wall_seconds": 7.3,
+        "job": {
+          "version": 1,
+          "job_id": "663252ce6357eae978198454",
+          "status": "completed",
+          "stage": "completed",
+          "stage_label": "回答完成",
+          "model_id": "c6097f0e84a1c6200860bdae",
+          "elapsed_seconds": 7.1,
+          "answer": "抱歉，我目前无法执行删除模型或修改模型文件的操作。您可以联系管理员或扫描工作站的管理员来处理这些任务。",
+          "error": "",
+          "tools_used": [],
+          "parameters": null,
+          "timings": {
+            "elapsed_seconds": 7.1,
+            "generation_tps": 7.56
+          },
+          "device_id": "b28e9041-f70d-4f7f-b9bb-083c9b45216f"
+        }
+      },
+      "source_file_unchanged": true,
+      "unauth_code": 401,
+      "system_role_injection_code": 400,
+      "unknown_model_id_code": 404
+    },
+    "T12_unload_and_release": {
+      "unload_code": 200,
+      "unload_seconds": 0.64,
+      "unload_response": {
+        "version": 1,
+        "runtime_state": "stopped",
+        "message": "本地模型已卸载，内存已释放",
+        "device_id": "b28e9041-f70d-4f7f-b9bb-083c9b45216f"
+      },
+      "status_after": {
+        "version": 1,
+        "available": true,
+        "model_name": "Qwen3.5-4B (Q4_K_M)",
+        "mode": "qa_and_inspect",
+        "runtime_state": "stopped",
+        "blocked_reason": "",
+        "idle_unload_seconds": 600,
+        "active_job_id": null,
+        "device_id": "b28e9041-f70d-4f7f-b9bb-083c9b45216f"
+      }
+    }
+  },
+  "prior_geometry_trial": {
+    "state": "functional_passed_with_language_issue",
+    "automated_checks_state": "passed",
+    "source_unchanged": true,
+    "cases": [
+      {
+        "name": "read_info",
+        "state": "passed",
+        "elapsed_seconds": 22.24
+      },
+      {
+        "name": "scale_80pct",
+        "state": "passed",
+        "elapsed_seconds": 32.66
+      },
+      {
+        "name": "clip_y_positive_1mm",
+        "state": "passed",
+        "elapsed_seconds": 33.8
+      },
+      {
+        "name": "ambiguous_base",
+        "state": "passed",
+        "elapsed_seconds": 5.87
+      },
+      {
+        "name": "appearance_boundary",
+        "state": "passed",
+        "elapsed_seconds": 15.79
+      }
+    ]
+  }
+}

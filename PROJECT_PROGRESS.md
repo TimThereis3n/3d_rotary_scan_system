@@ -1,8 +1,142 @@
 # 项目进度与交接记录
 
-更新日期：2026-11-12
+更新日期：2026-11-16
 
 项目：结构光三维重建与旋转扫描系统
+
+## 2026-11-16 Pi-Apps移除与STL AI编辑可行性（清理完成，未立项）
+
+按用户要求移除Pi-Apps主程序、菜单/桌面/自启和root命令入口，先备份，不连带卸载其他应用/依赖；root入口由用户本地sudo授权后实际删除。Bambu主程序摘要/入口保持，扫描系统370个保护文件复核不变。备份~/3drr-arm64-validation/pi_apps_removed_20261116/pi-apps-backup.tar.gz。
+
+用户希望本地模型调用工具编辑STL，模型大小不限，希望覆盖常规几何、打孔文字拼接与自由造型。实测Orin NX16GB/8核、JetPack6.2.1、空闲可用约13GiB。仅做资料和现有几何代码评估，未部署/下载模型或开发编辑功能。常规和中等几何编辑可走受约束工具调用，自由造型涉及语义选区/变形/拓扑，不能靠更大语言模型保证。评估、内存/工期规划及边界见applications/reconstruction_gui/LOCAL_STL_AI_FEASIBILITY_20261116.md，均非实测推理结果或交付承诺；等待用户决定是否做。
+
+## 2026-11-16 Jetson正式同步GUI、安装Bambu Studio（完成）
+
+用户开机后要求同步。已严格验证既有SSH身份连192.168.1.109，确认空闲、备份、候选检查后正式部署11/16包，原桌面入口保留，手机重建进度与网络恢复修复已上板，独立服务代码同步。正式GUI SHA dc66d6a928bfd011426dcf7eabe7c713891a1b9f941c50b6fc8ff2497bf6b77f，候选与正式相同。370个保护文件内容/权限完全保持，native CUDA、采集后端、标定、库、GUI设置、真实配对与模型不变。候选及正式12项离线、network-smoke换IP/恢复/新QR/身份模型Native设置保持、候选Python19项、X11 GUI检查及截图检查通过。没有真实采集/投影/转台/打印，K70真实Wi-Fi联调未做。
+
+Bambu Studio Flathub 2.9.1 aarch64已在用户目录完成安装，不使用sudo、不升级系统库/CUDA；主程序ELF为AArch64，内含204个H2S命名JSON资源，中文配置向导实际打开并取图检查，桌面入口Bambu Studio。用户级Flatpak Portal执行路径与嵌套--user问题已按上游机制修复，最小子沙箱返回0；未关闭沙箱或改第三方二进制。下载临时用科大缓存后已恢复官方Flathub URL并核实GPG校验仍开启。GTK仍提示未取得硬件加速；向导后的3D视口、切片与打印未验证，没有代为接受协议或登录/连接打印机。最终自建测试GUI/发布/Bambu应用进程已退出，常规用户辅助服务保留。
+
+完整备份、SHA和使用说明见applications/reconstruction_gui/JETSON_GUI_STATUS_20261116.md、BAMBU_STUDIO_JETSON_20261116.md与releases/Jetson-GUI-Bambu-20261116-verification.json。仅本地，无commit/push，HEAD9d7eb88未变。
+
+## 2026-11-16 IP变化后手机连接恢复（Windows完成，Jetson包更新）
+
+确认Windows当前WLAN192.168.1.105，原防火墙仍限制本机107，已备份并改为LocalAddress Any、RemoteAddress LocalSubnet，保留原Python/TCP8443/WLAN/Public限制并复核ActiveStore。GUI每3秒刷新网卡，原网卡换IP后重新绑定原服务、生成新二维码；断网等待同一网卡，不退到VPN；手动停止后不自动启动。手机保存具体地址，换IP仍需扫新码，无需更新v0.2.4。
+
+额外修复旧发布测试的QSettings Native隔离问题，清理本次fixture配置后恢复当前WLAN/8443；新增真实设置不变断言。固定Windows Release构建、CTest3/3、真实loopback换IP/恢复/停止/身份/模型/Native配置保持、PowerShell防护与回滚测试通过。ARM64交叉构建完成，新包releases/Jetson-GUI-host-progress-20261116.tar.gz同时含昨日进度与本次修复，旧包保留；未连接或部署Jetson。没有真手机Wi-Fi扫码或真实DHCP改址验证，没有扫描/打印。详见applications/reconstruction_gui/IP_CHANGE_RECOVERY_20261116.md和releases/Windows-IP-Recovery-20261116-verification.json。仅本地，不提交推送。
+
+## 2026-11-15 手机查看主机重建进度（Windows/Android完成，Jetson包就绪）
+
+Android v0.2.4/code6新增“查看重建进度”，先连接设备，连哪个看哪个，切换清空旧值；独立只读页面显示阶段、实际分组数、耗时和完成/停止/失败，断线标记上次状态，离开/后台停止轮询。Windows固定Release已更新。主机通过鉴权GET /v1/host-status提供有界状态，GUI每秒写私有心跳，超过10秒视为不可用；不改核心算法或远程控制。
+
+Windows相关CTest3/3、独立loopback服务集成、Python19项、Android构建/单元测试/Lint（0错误14警告）、Android16模拟器3项及最终截图检查通过。ARM64交叉编译完成、部署回归7项及Linux更新器4项通过，交付releases/Jetson-GUI-host-progress-20261115.tar.gz及校验文件；用户暂不方便开板，本轮没有再连接或部署Jetson，真机与K70实采待验证。APK单独保存releases/ScanCompanion-Android-v0.2.4-debug.apk，旧版保留。仅本地，不提交推送。完整文件范围和证据见applications/mobile_companion/HOST_PROGRESS_20261115.md及releases/ScanCompanion-v0.2.4-verification.json。
+
+## 2026-11-14 Jetson 多格式点云同步（完成）
+
+用户开机后明确要求同步。已从WSL严格验证既有SSH身份连接192.168.1.109，备份旧GUI/服务/私有身份及配置，候选验证后用--gui-only部署正式程序。新GUI为2491832B、SHA256 2abcb8acbb94b72508a271fddb9fcabf4d8fea18fd01d05cc48240023ed4d280，原桌面入口保留。PLY/ASC/XYZ/PCD/TXT导入选择导出、可见点云导出、手动对齐格式选择、非PLY副本发布均已上板。
+
+11个候选和正式目录离线测试、cute807927点XYZ/PCD往返、临时loopback身份ASC转换+Python真实发布及启停/重启身份保持、X11导出和manual渲染、正式GUI启动检查通过；截图已检查。370个保护文件内容与权限完全一致，保留原CUDA/采集后端、私有库、标定、GUI设置和真实配对/模型。备份~/3drr-arm64-validation/gui_sync_20261114_formats/backup_before_deploy；未做硬件实采、真实手机扫码下载或打印，测试后GUI/服务未留运行。部署脚本纳入新格式测试，7项host检查通过。无commit/push，HEAD9d7eb88未变。详见[最新Jetson记录](applications/reconstruction_gui/JETSON_GUI_STATUS_20261114.md)。
+
+## 2026-11-14 GUI 多格式点云（Windows 开发阶段完成）
+
+按用户要求统一支持PLY/ASC/XYZ/PCD/TXT的导入、文件选择和导出；文本支持XYZ/XYZRGB，PCD支持ASCII/二进制/压缩，保留坐标与RGB。点云预览新增导出可见完整点云，编辑另存和手动对齐也能选格式；网格化输入、空场参考和发布入口同步扩展。非PLY点云在后台捕获并转换临时PLY副本，沿用现有手机协议，原文件不改。ICP/滤波/刚体变换/网格算法未改。
+
+Windows固定Release入口已更新，SHA256 faf598b3f0decb803d05447ce4c17b397bac46990b79a904e6bdda0b1c5573f8；8项相关CTest、实际GUI XYZ导出和手动对齐渲染、临时身份ASC转换+Python真实发布联调通过。cute807927点经XYZ/PCD往返全部数据一致，原SHA未变。此开发阶段ARM64已编译，后续实际部署见上节；未做真实手机新一轮扫码下载或硬件实采。Android版本不动，无Debug、commit或push。详见[多格式点云记录](applications/reconstruction_gui/POINT_CLOUD_FORMATS_20261114.md)。
+
+## 2026-11-14 Windows 扫码超时恢复
+
+实测WLAN动态IP由192.168.1.104变为192.168.1.107，而原精准防火墙规则仍限定104；GUI/Python发布服务正常监听107:8443，本机HTTPS返回401。已在原授权范围内仅更新规则本机IP为107，保留Python314/WLAN/TCP8443/来源192.168.1.0/24/Public限制，用户重新扫码确认已连接。未改产品代码/版本、未编译或提交推送。根因与修复证据见HANDOFF顶部及GUI build/publish-firewall-{before,result}-20261114.json。
+
+当前属于恢复连接，尚未实施长期固化：可调整防火墙规则不再固定本机IP，或在路由器做DHCP地址保留。IP变化还会影响手机保存的连接地址；前者避免防火墙失配，后者可同时减少重新扫码需求。未扩大防火墙范围或操作路由器。打印自动化继续暂停。
+
+## 2026-11-13 暂停打印自动化开发
+
+用户决定暂不开发自动切片和手机发起打印，打印由用户在电脑Bambu Studio中手动导入STL、检查参数、切片并发送。现有点云/STL收发与预览、已部署Jetson功能保留；不新增打印跳转或后台发送，不继续追问固件或进行打印联调，待用户重新提出后再恢复。离线切片验证脚本和结果保留为历史参考。本次只更新文档，未改产品代码或版本，未编译/测试，未提交或推送。
+
+## 2026-11-13 H2S 手机操作、电脑后台：离线切片验证（历史，路线已暂停）
+
+用户明确日常只在手机操作，允许电脑后台执行；Handy本地任务导入实测未跑通，固件/模式暂不清楚。本轮已用本机Bambu Studio2.9.1.70离线自动切片10mm方块，无电脑界面点击。发现并复现CLI任务机型编号缺失问题，在项目build内隔离原厂运行环境、提供其期望路径下的原厂H2S模型资源后，1.72s生成含O1S编号、G-code、预览图和耗时/耗材的.gcode.3mf。原安装和用户配置不变，未接打印机或发起打印。仅证明后台切片可行；手机任务接口和后台自动发送仍未实现/验证，不代表全流程完成。未构建新APK或修改版本，无commit/push。详见[离线可行性记录](applications/reconstruction_gui/H2S_MOBILE_PRINT_FEASIBILITY.md)。
+
+## 2026-11-13 Jetson GUI 功能同步（完成）
+
+用户在盘点后明确要求同步。已补齐 Linux GUI 本机服务管理，重新构建 ARM64 并覆盖正式 GUI；数据发布独立页/四种来源、二维码及连接文件、cute 底缘拟合封底、STL 导入预览及仅 STL 导出均已部署。GUI SHA256 9a4bee6a177dbbe13bfaf26d1fe11ceee9d91c78399bdbcfc6a8d8dc211af5d8，独立服务和 GUI 自带服务均更新。原 CUDA 后端/online_scan/标定/原私有库/配对身份/已发布模型共 366 个原保护文件内容和权限一致；备份位于 Jetson ~/3drr-arm64-validation/gui_sync_20261113/backup_before_deploy。原桌面快捷方式入口保留。
+
+正式目录 10 个离线测试程序、临时 loopback 身份的 HTTPS 服务启停/二维码/重启身份保持、16 项 Python 服务测试、7 项 host 部署测试通过；cute 807927 点生成 207158 面、838 底部新增面、0 边界边，底缘拟合约 0.21 mm。X11 GUI/真实 cute 网格预览和合成身份发布页截图已检查；Windows 共享源码 Release 编译及发布页/网格两项回归通过。首次桌面冒烟写入的界面配置已从本轮备份恢复，并隔离后续检查配置，最终保护比对一致。未做硬件实采、新一轮手机扫码收发或打印。仅本地，无 commit/push，HEAD 9d7eb88 未变。自动切片及 Handy 链路仍待用户测试外部入口，尚未实现。详见[实机同步记录](applications/reconstruction_gui/JETSON_GUI_STATUS_20261113.md)。
+
+## 2026-11-13 Jetson 与 Windows GUI 只读盘点（同步前历史）
+
+已通过既有严格主机密钥校验SSH只读连接Jetson，实际GUI哈希仍为11月12日c4c17dd...，后端49132107...与T16CUDA部署验收相符，online_scan指纹也一致。扫描/ICP停止、测量拟合/清理/手动对齐等已同步；后续Windows数据发布页/连接手机、底缘拟合封平修复、STL导入预览及仅STL导出尚未部署Jetson。独立PLY/STL手机服务脚本存在但为旧版，审计时未见GUI或该服务进程运行。当前新发布页的本机服务管理在Windows分支，完整同步还需Linux适配，保留CUDA后端和既有配对/运行库。仅盘点，无重编译/部署/启动硬件或测试，不提交推送；详见[实机对照报告](applications/reconstruction_gui/JETSON_GUI_STATUS_20261113.md)。
+
+## 2026-11-13 Android 版本递增为 0.2.3
+
+用户要求第三位版本号加一。此前同名v0.2.1文件实际内嵌0.2.2/code4，本轮将app/build.gradle.kts升为0.2.3/code5并编译成功，另存releases/ScanCompanion-Android-v0.2.3-debug.apk，不覆盖其他现存版本。校验实际manifest版本及相同签名，程序DEX与上一包逐字节一致；仅版本元信息调整，沿用上一轮功能验证，不重复测试或启动模拟器。构建日志build/v0.2.3-build.log，独立验证JSON记录哈希。当前旧v0.2.1 APK在用户releases目录已不在，未擅自重建该文件；上一交付包副本保存在模块build/version-bump-previous.apk。仅本地，不提交推送。
+
+## 2026-11-13 手机首页状态、文案与模型读取优化（本地完成）
+
+在用户MainActivity.kt文字修改上实现本地模型数量动态更新及onStart刷新；保存未连接时按钮“连接扫描仪”，连接中禁用并提示，已连才“查看扫描结果”。已有保存设备说明改“已保存一台扫描仪，可直接连接”。大文件查看加入转圈及“正在读取较大文件，请耐心等待”。
+
+定位“校验文件”实际还同步完整读网格生成缩略图，查看时又读一遍；现保留磁盘SHA完整校验，移除完成回调前重复解析，缩略图复用查看几何。STL ASCII改单遍扫描/复用数组、二进制改大缓冲记录读取，PLY减少分配，线框缓存按需生成。实际cute相同完整网格在Android16模拟器：STL26201→3986ms，PLY3195→1934ms，源SHA/坐标序列SHA/面数/范围一致；不代表K70实机耗时。
+
+10项JVM通过，Lint0错误14已有警告；模拟器计数/按钮/新说明、等待提示、实体线框、完整模型比较与下载SHA/续传/身份拒绝相关检查通过，截图已打开看无裁切重叠。APK保持同签名并覆盖releases/ScanCompanion-Android-v0.2.1-debug.apk；保留用户文件名，其已有内嵌版本0.2.2/code4未改。本地验证JSON和[详细记录](applications/mobile_companion/MOBILE_MODEL_LOADING_20261113.md)包含结果。未改Windows/部署Jetson、未提交推送；真实K70待用户安装体验。
+
+## 2026-11-13 三维模型预览与 STL 导出（本地完成，仅编译）
+
+按用户截图，在现有“网格化&填充”页面左下新增“导入三维模型”，后台读取ASCII/二进制STL并复用现有视窗旋转/缩放/重置，不进行再次网格化。原点云生成流程保留。导入失败保留已有预览；导入不标为本次生成，保留发布页来源区分。原导出按钮改“导出三维模型”，仅允许STL并默认后缀，保护输入文件不原地覆盖；内部PLY保存接口保留供发布/离线工具使用。
+
+修改mesh_page.cpp/.h、mesh_processing.cpp/.h与说明文档，未改网格化/封底核心。原MSVC/Qt/PCL配置Release编译及运行库更新成功，直接覆盖applications/reconstruction_gui/build/Release/reconstruction_gui.exe，无Debug或额外版本目录。按此前要求未运行验证测试、GUI或实际导入导出；日志build/stl-preview-build.log和stl-preview-runtime.log。未提交推送，原用户修改/数据保留。
+
+## 2026-11-13 恢复固定 Release 程序入口
+
+按用户要求，有效更新直接覆盖原applications/reconstruction_gui/build/Release/reconstruction_gui.exe，后续不另设版本目录。沿用已验证底座修复的ux-validation构建树，只改本地运行输出缓存为原Release，重建reconstruction_gui并补齐Qt运行库/手机服务；没有Debug构建。初轮base-fix/Release也为Release，旧目录保留。未改算法或重新跑测试，沿用本轮此前通过的网格回归与cute对照；不启动GUI/硬件，未提交推送。覆盖日志在build/base_cap_diagnostic/*-release.log。
+
+## cute 平底网格修复（本地完成）
+
+用户取消跨网段需求，改为实际检查cute clean点云的网格底座。复现默认Y轴裁切与真实底缘约13°倾斜不一致，以及封孔产生重叠三角形的问题。修正双精度凹轮廓三角化，新增默认“按底缘拟合平面”，保留轴向裁切和内缩；不改变源点云、标定、扫描解码或ICP。
+
+cute同参数比较：旧默认277条共边方向冲突、376对底盖重叠；修复后的原轴向及拟合0/1/2mm均为0，开口边/超过两面共边为0。默认1mm版本207154面，拟合底缘RMSE约0.206mm，单独导出results/cute/mesh_base_fix/cute_clean_flatbase_1mm.stl。不能从数据确定外伸部分材质或胶厚，内缩会降低模型高度，尚未实际切片打印。
+
+Windows GUI/CLI/相关网格回归编译与Qt运行库部署成功，网格回归最终通过，源SHA不变。当前入口applications/reconstruction_gui/build/base-fix/Release/reconstruction_gui.exe，旧qr-fix保留；未启动用户GUI/硬件、未同步Jetson、不提交推送。细节、初次合成样本失败及最终验证见[平底修复记录](applications/reconstruction_gui/BASE_MESH_FIX.md)。
+
+## 2026-11-12 Windows 与手机连接超时已排除
+
+用户反馈同Wi-Fi扫码后连接超时。实时诊断确认启用服务后监听192.168.1.104:8443，实际Python3.14；WLAN为公用网络，未见Python入站允许。经用户明确允许，添加精确入站规则ScanCompanion-WLAN-192.168.1.104-TCP8443，仅Public/WLAN、当前Python解释器、本机192.168.1.104 TCP8443、远端192.168.1.0/24，EdgeTraversal阻止；防火墙保持启用、网络类别不改。用户重试明确确认“已经连接成功”。规则保留供实际使用，GUI发布服务需保持开启。本轮未改产品代码、未重置身份、未读取凭据、未运行回归测试；仅本地文档记录，不提交推送。
+
+## 2026-11-12 修复二维码生成失败（仅本地，只编译）
+
+用户实际截图中已出现Windows工作站名称和地址，但连接码为空、状态提示“服务准备未完成”。定位到服务把pathlib.Path传给仅支持字符串/文件流的PyPNGImage.save；改为显式打开可写流并在Qt加载前关闭，身份和模型不改动。GUI失败提示按解释器、身份初始化、连接码生成、发布阶段区分，避免统一误导到Python/OpenSSL。
+
+Windows GUI编译与运行库打包成功；新入口 `applications/reconstruction_gui/build/qr-fix/Release/reconstruction_gui.exe`，原输出保留，复用ux-validation构建树并仅改本地运行输出目录。日志 `build/qr-fix-{configure,build,runtime}.log`。关闭旧GUI、打开修复版后重新启用发布可复用既有身份。按用户要求没有运行验证测试、真实服务/扫码或读取私有凭据，不提交推送。
+
+## 2026-11-12 “数据发布”主页面与二维码打包（仅本地，只编译）
+
+按用户反馈取消独立发布弹窗，主窗口新增“数据发布”页签，右上角“连接手机”改为跳转该页。左侧为点云/网格四种发布入口、服务配置与状态，右侧为手机连接码和连接文件；切换页面不停止发布服务，仍可使用重建/网格页。保留来源与最新结果置灰规则，以及退出GUI时停止自有服务的处理。
+
+用户确认电脑未显示二维码；原实现缺少可选二维码库时跳过生成。本次将已有qrcode8.2和PyPNG0.20220715.0纯Python运行源码及许可证纳入服务包，以PNG后端在本地生成二维码，不依赖当前Python额外安装qrcode或Pillow。先成功启用本机发布才生成图片；旧目录无二维码时重新启用补生成，不重置身份。CMake复制qr_vendor，THIRD_PARTY和精确许可文件白名单同步；无SDK/安装包/凭据入源码。
+
+Windows GUI编译与Qt运行库打包成功，入口仍 `applications/reconstruction_gui/build/ux-validation/Release/reconstruction_gui.exe`，日志 `build/data-publication-page-build.log` / `data-publication-page-runtime.log`；只编译，未运行测试、GUI/扫码或服务验证，未展示真实连接码。仅本地不提交推送、不改APK或部署Jetson；使用说明见GUI README及WINDOWS_MOBILE_PUBLISH_20261112.md。
+
+## 2026-11-12 Windows GUI 点云与网格发布（仅本地，只编译）
+
+右上角“连接手机”新增四种明确来源：选择本地点云、发送本次最新重建点云、选择本地网格PLY/STL、发送本次网格化模型。新采集/重建开始使旧快捷来源失效；仅成功、非停止且本次写出的完成点云可启用；清理后优先对应结果。网格更换输入/参数、新计算或新扫描后失效，晚到旧任务不启用按钮；点击发送本次网格时用原saveMesh写临时副本，不要求手动导出，不改网格算法。
+
+Windows 发布窗口接入本机网络/端口、Python/OpenSSL设置及已有HTTPS服务脚本，私有状态单独放用户AppLocalDataLocation/mobile-models；显式启用并复用已有身份，关闭发布窗口继续服务，退出GUI停止其自己的解释器进程。Python launcher先解析实际解释器，避免退出后遗留服务。发布生成快照与预览，原模型保留；手机需连接该电脑后刷新接收。仅Windows新增QtNetwork用于网卡枚举与脚本随GUI打包；Python新增向后兼容名称与类型校验选项，协议/Android不变。用户已将轴标签包改回v0.2.1覆盖旧包，本轮不改APK。
+
+新版入口 `applications/reconstruction_gui/build/ux-validation/Release/reconstruction_gui.exe`，说明与文件范围见 `applications/reconstruction_gui/WINDOWS_MOBILE_PUBLISH_20261112.md`。按用户要求仅编译Windows GUI并补运行库，未运行测试、GUI验证或实机联调，不据此宣称收发已验证；不部署Jetson、不提交推送，原有修改与数据保留。
+
+## 2026-11-12 手机 v0.2.1 查看器菜单美化（仅本地）
+
+按用户反馈将“手机已保存”改为“本地模型”；查看器显示/更多及颜色、标准视角、模型信息、帮助、预览分享确认改为统一的圆角底部面板，使用主界面浅色/薄荷绿卡片与图标。删除更多/模型信息末尾的点云抽样说明。保持固定1像素点大小及原菜单操作，无新增依赖、协议或算法修改。详细文件与验收记录见 `applications/mobile_companion/UI_POLISH_20261112.md`；本轮仅本地，不提交推送。
+
+最终APK/testAPK、9/9 JVM、Lint0错误/14已审查警告、Android16模拟器8/8通过；显示/更多/颜色/信息四张截图检查正常。首次模拟器启动和SystemUI异常遮挡造成的安装/像素/点击失败保留日志，恢复系统后全量通过。交付 `releases/ScanCompanion-Android-v0.2.1-debug.apk` 及verification JSON，新旧签名相同可覆盖安装，旧包保留；K70实机新版未验证，未操作Jetson或桌面GUI。
+
+## 2026-11-12 手机 v0.2.0 简约界面与分步引导（仅本地）
+
+按用户批准方案改为“我的模型 / 连接扫描仪 / 传输”，连接采用同一 Wi-Fi、扫描仪打开连接码、手机扫码三步图示；其他方式折叠，详细帮助按需展开。模型卡片以查看为主操作；查看器常驻复位/显示/更多、首次手势提示可关闭，预览可直接下载原件后分享。按追加要求，点云固定最小1像素，移除点大小调节和相关说明；网格线框等功能保留。
+
+扫描仪 GUI 右上角及工具菜单新增“连接手机”，读取现有服务身份/二维码，不重置配对；支持导出连接文件和确认完成后的手动模型发布，源文件保留。新增窗口无硬件测试，并纳入ARM64构建/部署/验证清单。手机包名、Keystore配对格式和服务协议未变，新旧APK签名一致，可覆盖安装；本轮未在K70实机更新验收。
+
+最终Android APK/test APK、9/9 JVM、Lint（0错误/14已审查警告）、Android16模拟器8/8通过，含真实点云/网格GL、续传/哈希/离线/只读分享及三步状态恢复/预览直接分享。Windows GUI独立Release、12/12 CTest、合成身份中文截图及无设备启动退出检查通过；ARM64交叉构建/ELF和本地模拟部署7/7通过。原Windows GUI正在运行造成原路径链接失败，未关闭用户程序，改用 `applications/reconstruction_gui/build/ux-validation/Release/reconstruction_gui.exe` 并补齐Qt运行库，原快捷方式保留。
+
+交付 `releases/ScanCompanion-Android-v0.2.0-debug.apk` 及同目录verification JSON，旧0.1包保留；截图/日志在模块build目录，详细文件范围与验证见 `applications/mobile_companion/UX_VERIFICATION_20261112.md`。本轮未连接/部署Jetson，新增桌面入口仍待同步；已配对手机可用现有服务，不必重配。未新增采集、移动、打印或算法修改；沿用用户仅本地要求，不提交、不推送，原有未提交内容保留。
 
 ## 2026-11-12 T16 CUDA 完成并部署 Jetson
 
@@ -21,6 +155,12 @@ Jetson原生最终CTest4/4、Windows最终Release及后端3/3通过；新自测�
 停止标记现贯通排队、重建、ICP 候选/迭代/近邻/法线及参考组重试；取消独立传播，等待所有候选线程退出，不作为普通配准拒绝继续尝试。修复重建队列结束后仍等待增量 ICP 时漏检停止的问题，显式停止丢弃排队任务，不启动后续组或最终融合，报告 complete=false；普通超时仍排空已完成采集。online_scan 同步取消离线回放及组间等待，并在标定就绪前后阻止已取消任务启动采集；GUI 停止提示同步更新。
 
 旧 David16 离线回放：活动 ICP 取消 0.765 秒，队列已结束时取消 0.031 秒，等待新组取消 0.173 秒；online_scan 父子进程链取消 0.078 秒，加载标定期间取消 1.656 秒且未启动采集。正常前3组前后 5 份 PLY 逐字节一致，全局/相对位姿、参考组、点数/边界一致，最终 95,984 点。四种 ICP 模式取消传播、候选线程退出和队列满时取消均有回归；Windows 后端/GUI/online_scan Release、后端 CTest 3/3、GUI CTest 11/11、本地 ARM64 交叉编译通过。证据在 reconstruction_cpp/build/stop_checks_20261112；本机延迟不能外推为硬件保证。用户已删除的 cute 结果不再读取或恢复，未采集、未部署 Jetson。
+
+## 2026-11-12 Jetson 同步与手机发布交接
+
+新增根目录 `JETSON_SYNC_HANDOFF.md`，按11月6日已部署基线与当前55e1637源码梳理：同步GUI自动清理/测量编辑/拟合可视化及T16 CPU加速，新增手机HTTPS模型发布服务；保留网格导出与T40 CUDA，不把相位降噪/细节保留试验接入默认。列出源码/成品、备份构建、板端回放、K70配对/续传/离线验收和回退顺序。
+
+特别标明现有ARM64部署/验证脚本未纳入 `cloud_cleanup_test`、普通完整部署可能用CPU后端覆盖原生CUDA、手机发布仍为手动流程。本文档任务未连接Jetson、未部署、未编译或执行硬件测试；后续同步和真机联调均待执行。
 
 ## 2026-11-12 Android 扫描伴侣首版制作与本地验证
 

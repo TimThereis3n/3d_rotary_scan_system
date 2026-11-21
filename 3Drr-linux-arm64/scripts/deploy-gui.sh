@@ -18,6 +18,11 @@ elif (( $# != 0 )); then
 fi
 
 test -x "$build_dir/reconstruction_gui"
+test -f "$qt_root/lib/libQt6Network.so.6"
+test -f "$build_dir/mobile_service/scan_service.py"
+test -f "$build_dir/mobile_service/geometry.py"
+test -f "$build_dir/mobile_service/ai_assistant.py"
+test -f "$build_dir/mobile_service/qr_vendor/qrcode/__init__.py"
 if ! "$gui_only"; then
     test -f "$qt_root/lib/libQt6Core.so.6"
     test -f "$qt_root/plugins/platforms/libqxcb.so"
@@ -29,7 +34,7 @@ test -f "$repo_root/applications/reconstruction_gui/GUI.png"
 # The GUI and online launcher resolve backends relative to applications/.
 # Validate every executable before making any changes on the target.
 gui_binaries=(
-    reconstruction_gui cloud_cleanup_test manual_alignment_test point_cloud_preview_test mesh_processing_test task_paths_test
+    reconstruction_gui mobile_connection_test host_progress_test point_cloud_formats_test cloud_cleanup_test manual_alignment_test point_cloud_preview_test mesh_processing_test task_paths_test
     camera_parameters_test hardware_protocol_test hardware_controls_test
     dlp_read_timing_test
 )
@@ -60,6 +65,9 @@ fi
 ssh -o BatchMode=yes "$target" "mkdir -p '$target_dir/lib' '$target_dir/plugins/platforms' '$target_dir/plugins/xcbglintegrations'"
 
 rsync -a -- "$build_dir/reconstruction_gui" \
+    "$build_dir/mobile_connection_test" \
+    "$build_dir/host_progress_test" \
+    "$build_dir/point_cloud_formats_test" \
     "$build_dir/cloud_cleanup_test" \
     "$build_dir/manual_alignment_test" \
     "$build_dir/point_cloud_preview_test" \
@@ -70,6 +78,8 @@ rsync -a -- "$build_dir/reconstruction_gui" \
     "$build_dir/hardware_controls_test" \
     "$build_dir/dlp_read_timing_test" \
     "$target:$target_dir/"
+rsync -a -- "$qt_root"/lib/libQt6Network.so* "$target:$target_dir/lib/"
+rsync -a -- "$build_dir/mobile_service" "$target:$target_dir/"
 
 ssh -o BatchMode=yes "$target" bash -s -- "$target_dir" <<'REMOTE'
 set -euo pipefail

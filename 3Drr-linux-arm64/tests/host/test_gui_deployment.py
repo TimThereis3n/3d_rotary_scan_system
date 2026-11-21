@@ -10,7 +10,7 @@ import unittest
 
 ARM64_ROOT = Path(__file__).resolve().parents[2]
 GUI_BINARIES = (
-    "reconstruction_gui", "cloud_cleanup_test", "manual_alignment_test", "point_cloud_preview_test", "mesh_processing_test", "task_paths_test",
+    "reconstruction_gui", "mobile_connection_test", "host_progress_test", "point_cloud_formats_test", "cloud_cleanup_test", "manual_alignment_test", "point_cloud_preview_test", "mesh_processing_test", "task_paths_test",
     "camera_parameters_test", "hardware_protocol_test", "hardware_controls_test",
     "dlp_read_timing_test",
 )
@@ -83,8 +83,10 @@ else:
         for relative in BACKENDS:
             self.executable(self.work / "build" / relative)
         for relative in ("lib/libQt6Core.so.6", "plugins/platforms/libqxcb.so",
-                         "plugins/platforms/libqoffscreen.so"):
+                         "plugins/platforms/libqoffscreen.so", "lib/libQt6Network.so.6"):
             self.file(self.work / "stage/qt65-arm64" / relative)
+        for relative in ("scan_service.py", "geometry.py", "ai_assistant.py", "qr_vendor/qrcode/__init__.py"):
+            self.file(self.work / "build/reconstruction_gui/mobile_service" / relative)
         self.file(self.work / "stage/cypress/lib/libcyusbserial.so.1.0.0")
 
     def file(self, path, text="fixture\n"):
