@@ -171,6 +171,7 @@ add_custom_target(gui_mobile_service_files
         "${PROJECT_ROOT}/applications/mobile_companion/service/scan_service.py"
         "${PROJECT_ROOT}/applications/mobile_companion/service/geometry.py"
         "${PROJECT_ROOT}/applications/mobile_companion/service/ai_assistant.py"
+        "${PROJECT_ROOT}/applications/mobile_companion/service/knowledge_base.py"
         "${PROJECT_ROOT}/applications/mobile_companion/service/requirements-qr.txt"
         "$<TARGET_FILE_DIR:reconstruction_gui>/mobile_service"
     COMMAND ${CMAKE_COMMAND} -E copy_directory

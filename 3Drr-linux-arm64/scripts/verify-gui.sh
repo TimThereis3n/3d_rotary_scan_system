@@ -16,6 +16,7 @@ export QT_QPA_PLATFORM=offscreen
 test "$(uname -m)" = aarch64
 test -f "$app_dir/lib/libQt6Network.so.6"
 test -f "$app_dir/mobile_service/scan_service.py"
+test -f "$app_dir/mobile_service/knowledge_base.py"
 test -f "$app_dir/mobile_service/qr_vendor/qrcode/__init__.py"
 for binary in reconstruction_gui mobile_connection_test host_progress_test point_cloud_formats_test cloud_cleanup_test manual_alignment_test point_cloud_preview_test mesh_processing_test task_paths_test \
     camera_parameters_test hardware_protocol_test hardware_controls_test \

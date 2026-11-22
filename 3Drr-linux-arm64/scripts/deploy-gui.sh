@@ -22,6 +22,7 @@ test -f "$qt_root/lib/libQt6Network.so.6"
 test -f "$build_dir/mobile_service/scan_service.py"
 test -f "$build_dir/mobile_service/geometry.py"
 test -f "$build_dir/mobile_service/ai_assistant.py"
+test -f "$build_dir/mobile_service/knowledge_base.py"
 test -f "$build_dir/mobile_service/qr_vendor/qrcode/__init__.py"
 if ! "$gui_only"; then
     test -f "$qt_root/lib/libQt6Core.so.6"

@@ -85,7 +85,7 @@ else:
         for relative in ("lib/libQt6Core.so.6", "plugins/platforms/libqxcb.so",
                          "plugins/platforms/libqoffscreen.so", "lib/libQt6Network.so.6"):
             self.file(self.work / "stage/qt65-arm64" / relative)
-        for relative in ("scan_service.py", "geometry.py", "ai_assistant.py", "qr_vendor/qrcode/__init__.py"):
+        for relative in ("scan_service.py", "geometry.py", "ai_assistant.py", "knowledge_base.py", "qr_vendor/qrcode/__init__.py"):
             self.file(self.work / "build/reconstruction_gui/mobile_service" / relative)
         self.file(self.work / "stage/cypress/lib/libcyusbserial.so.1.0.0")
 

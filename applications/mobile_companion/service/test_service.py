@@ -16,6 +16,7 @@ from unittest.mock import patch
 import scan_service as service
 from ai_assistant import AiAssistant
 from geometry import inspect_mesh_topology, inspect_model, model_parameters
+from knowledge_base import knowledge_entry_count, retrieve_for_prompt, search_knowledge
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 
@@ -383,6 +384,7 @@ class AiAssistantServiceTests(unittest.TestCase):
             self.assertIsNotNone(final)
             self.assertEqual(final["status"],"completed")
             self.assertEqual(final["tools_used"],["get_model_parameters"])
+            self.assertEqual(final["knowledge_refs"],[])
             self.assertTrue(final["parameters"]["closed_edge_topology"])
             self.assertEqual(final["parameters"]["size_xyz_mm"],[10.0,10.0,10.0])
             self.assertIn("已封闭",final["answer"])
@@ -412,6 +414,89 @@ class AiAssistantServiceTests(unittest.TestCase):
             self.assertEqual(state["stopped"],1)
         finally:
             srv.shutdown();srv.server_close();thread.join()
+
+    def test_search_knowledge_tool_and_auto_rag_context(self):
+        temp=tempfile.TemporaryDirectory();self.addCleanup(temp.cleanup)
+        store=Path(temp.name)/"store"
+        openssl=os.environ.get("SCAN_OPENSSL") or shutil.which("openssl")
+        config=service.initialize(store,openssl)
+        seen={"system":[],"tool_payloads":[]}
+
+        class MockExpertLlm(BaseHTTPRequestHandler):
+            def log_message(self, *_): pass
+            def do_POST(self):
+                length=int(self.headers.get("Content-Length","0"))
+                req=json.loads(self.rfile.read(length).decode("utf-8"))
+                msgs=req["messages"]
+                seen["system"].append(msgs[0]["content"])
+                tool_msgs=[m for m in msgs if m.get("role")=="tool"]
+                if not tool_msgs:
+                    reply={"choices":[{"message":{"role":"assistant","content":"","tool_calls":[{"id":"call_kb_1","type":"function","function":{"name":"search_knowledge","arguments":json.dumps({"query":"CUDA 查表 提速","top_k":2},ensure_ascii=False)}}]}}],"timings":{"predicted_per_second":7.5}}
+                else:
+                    seen["tool_payloads"].append(json.loads(tool_msgs[-1]["content"]))
+                    reply={"choices":[{"message":{"role":"assistant","content":"T16 与 CUDA 路径通过 511x511 查表保持与 CPU 等价。"}}],"timings":{"predicted_per_second":7.5}}
+                body=json.dumps(reply,ensure_ascii=False).encode("utf-8")
+                self.send_response(200);self.send_header("Content-Type","application/json");self.send_header("Content-Length",str(len(body)));self.end_headers();self.wfile.write(body)
+
+        llm=HTTPServer(("127.0.0.1",0),MockExpertLlm)
+        llm_thread=threading.Thread(target=llm.serve_forever,daemon=True);llm_thread.start()
+        self.addCleanup(lambda:(llm.shutdown(),llm.server_close(),llm_thread.join()))
+
+        ai=AiAssistant(store,service.host_status,{},llm_url=f"http://127.0.0.1:{llm.server_port}",
+                       idle_unload_seconds=0,configured_override=True,start_fn=lambda:None,stop_fn=lambda:None,health_fn=lambda:True)
+        # Validate search_knowledge argument guards directly.
+        self.assertIn("error",ai._execute_tool("dummy","search_knowledge",{"query":""}))
+        self.assertIn("error",ai._execute_tool("dummy","search_knowledge",{"query":"T16","top_k":True}))
+        self.assertIn("error",ai._execute_tool("dummy","search_knowledge",{"query":"T16","top_k":9}))
+        self.assertIn("error",ai._execute_tool("dummy","search_knowledge",{"query":"T16","extra":1}))
+
+        srv,thread=self._tls_server(store,ai)
+        try:
+            code,job=self._https_json(srv.server_port,config["token"],"POST","/v1/ai/jobs",{"prompt":"我们系统的 T16 16帧结构光图案顺序和半周期格雷码原理是什么？"})
+            self.assertEqual(code,202)
+            deadline=time.monotonic()+5
+            final=None
+            while time.monotonic()<deadline:
+                _,polled=self._https_json(srv.server_port,config["token"],"GET",f"/v1/ai/jobs/{job['job_id']}")
+                if polled["status"]!="running":
+                    final=polled;break
+                time.sleep(0.05)
+            self.assertIsNotNone(final)
+            self.assertEqual(final["status"],"completed")
+            self.assertEqual(final["tools_used"],["search_knowledge"])
+            self.assertIn("sl_t16_phase_shift_gray",final["knowledge_refs"])
+            self.assertIn("sl_cuda_acceleration",final["knowledge_refs"])
+            self.assertIn("<domain_knowledge>",seen["system"][0])
+            self.assertIn("T16 16帧相移与五位互补格雷码解码",seen["system"][0])
+            self.assertGreaterEqual(seen["tool_payloads"][0]["count"],1)
+        finally:
+            srv.shutdown();srv.server_close();thread.join()
+
+
+class KnowledgeBaseTests(unittest.TestCase):
+    def test_knowledge_entries_and_search_relevance(self):
+        self.assertGreaterEqual(knowledge_entry_count(),14)
+        cases=[
+            ("T16 16帧图案顺序与半周期互补格雷码竖缝","sl_t16_phase_shift_gray"),
+            ("眼窝凹腔光滑向前突起互反射","sl_interreflection_occlusion_artifacts"),
+            ("20mm整层阶梯错位和大面积空洞光学门限","sl_troubleshooting_playbook"),
+            ("标准球立方体平面板实测几何精度指标","sl_accuracy_benchmark"),
+            ("无纹理球体立方体 GICP hybrid 验收门限","sl_symmetric_objects_registration"),
+            ("底座倾斜 13度 轴向裁切封底重叠面 GUI 网格参数","sl_mesh_flatbase_printing"),
+            ("Jetson CUDA 511x511 查表提速","sl_cuda_acceleration"),
+            ("采集丢帧重试三次 capture.skipped 跳组","sl_capture_recovery_hardware"),
+        ]
+        for query,expected_id in cases:
+            hits=search_knowledge(query,top_k=3)
+            self.assertTrue(hits,f"No hits for {query}")
+            self.assertEqual(hits[0]["id"],expected_id,f"Unexpected top hit for {query}: {hits[0]['id']}")
+
+    def test_auto_rag_skips_pure_model_and_generic_prompts(self):
+        self.assertEqual(retrieve_for_prompt("这个模型尺寸和封闭性如何？"),[])
+        self.assertEqual(retrieve_for_prompt("请列出当前已发布的全部模型"),[])
+        self.assertEqual(retrieve_for_prompt("主机现在在扫描吗？"),[])
+        self.assertEqual(retrieve_for_prompt("缩放到 45 mm 高度需要缩放百分之多少？"),[])
+        self.assertEqual(retrieve_for_prompt("PLA 3D 打印热床和喷嘴温度设多少？"),[])
 
 
 if __name__=="__main__":unittest.main()

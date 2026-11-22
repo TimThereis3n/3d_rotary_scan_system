@@ -30,7 +30,8 @@ UTF-8 JSON，扩展名 `.scanpair`。字段：`version`（1）、`address`（HTT
 
 - `GET /v1/models/{id}/parameters` 返回 `unit: "mm"`、`height_axis: "y"`、`size_xyz_mm`、`bbox_min_mm`、`bbox_max_mm`、`vertices`、`faces`、`file_name`、`file_size_bytes`，以及网格边拓扑结果（`topology_applicable`、`closed_edge_topology`、`boundary_edges`、`nonmanifold_edges`、`inconsistent_winding_edges`、`degenerate_faces`、`signed_volume_mm3`、`volume_cm3`、`self_intersections_checked: false`）。仅作只读检查，不包含自交检测或可打印保证。
 - `POST /v1/ai/jobs` 请求体上限 16 KiB，仅接受 `prompt`（1–1000 字符）、可选 24 位 `model_id` 与最多 6 条仅含 `user`/`assistant` 角色的 `history`。服务端在 `host_status.json` 显示主机处于 `running`/`stopping` 时拒绝启动 AI（409 `host_busy`）；同一时刻仅允许 1 个进行中的 AI 任务（409 `ai_busy`）。`llama-server` 仅绑定回环 `127.0.0.1:18888`，空闲 10 分钟后自动卸载，亦可经 `POST /v1/ai/unload` 手动释放。
-- 本地 AI 工具白名单仅限 `list_models`、`get_model_parameters` 与 `get_host_status`，严禁改写模型或回传本机路径。
+- 本地 AI 工具白名单仅限 `list_models`、`get_model_parameters`、`get_host_status` 与 `search_knowledge`（检索本机结构光三维重建知识库），严禁改写模型或回传本机路径。
+- `GET /v1/ai/jobs/{job_id}` 除原有字段外，可选返回 `knowledge_refs`（命中的结构光知识条目标识列表）。
 
 ## 主机进度（可选能力 host_progress / host_progress_stages）
 

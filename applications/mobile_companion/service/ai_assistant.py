@@ -20,6 +20,7 @@ import urllib.error
 import urllib.request
 
 from geometry import model_parameters
+from knowledge_base import knowledge_entry_count, retrieve_for_prompt, search_knowledge
 
 MAX_PROMPT_CHARS = 1000
 MAX_HISTORY_ITEMS = 6
@@ -74,14 +75,23 @@ TOOLS = [
         {},
         [],
     ),
+    _schema(
+        "search_knowledge",
+        "检索结构光三维重建原理与本机 T16 扫描系统知识库（相移与格雷码解码、光学质量门限、标定映射、CUDA、ICP 配准、平底网格、实测几何精度与故障排查）。",
+        {
+            "query": {"type": "string", "description": "结构光原理、参数阈值、模型网格、配准或故障排查检索关键词"},
+            "top_k": {"type": "integer", "description": "返回条目数量上限（1 到 4），默认 3"},
+        },
+        ["query"],
+    ),
 ]
 
 BASE_SYSTEM_PROMPT = (
-    "你是部署在三维扫描工作站（Jetson）上的中文模型助手。\n"
-    "1. 回答问题、解释三维模型概念，并通过工具查询已发布模型的尺寸、点数、面数、边拓扑和主机状态。\n"
-    "2. 项目约定长度单位为毫米（mm），Y 轴为高度轴。\n"
-    "3. 涉及具体模型的尺寸、高度、点数、面数、拓扑或主机状态时，先调用工具获取准确数据再回答，不要编造数字。\n"
-    "4. 直接、简洁地用中文回答，不要在回答末尾附加免责声明或反复强调限制。仅当用户明确要求修改模型或控制设备时，简短说明当前暂不支持。"
+    "你是部署在结构光三维扫描工作站（Jetson）上的结构光三维重建专家与中文模型助手。\n"
+    "1. 精通结构光三维重建原理（相移法、互补格雷码时间相位展开、标定映射、互反射/遮挡分析、点云滤波、轴约束 ICP、多视角融合、泊松/平底封底网格）及本机 T16 扫描系统参数与实测指标。\n"
+    "2. 回答结构光原理、本机参数阈值、精度数据或扫描异常诊断问题时，优先依据上下文提供的 <domain_knowledge> 或调用 search_knowledge 获取准确知识，不要编造具体数值。\n"
+    "3. 涉及具体已发布模型的尺寸、高度（Y 轴，单位 mm）、点数、面数、边拓扑或主机进度时，先调用 list_models / get_model_parameters / get_host_status 获取实测值再回答。\n"
+    "4. 诊断或调参类问题优先按「原因分析 → 关键依据/参数 → 实操建议」清晰分点回答，直接、简洁、专业，不附加多余免责声明。"
 )
 
 
@@ -239,6 +249,7 @@ class AiAssistant:
                 "blocked_reason": "这台主机尚未部署本地 AI 模型或运行时",
                 "idle_unload_seconds": self.idle_unload_seconds,
                 "active_job_id": None,
+                "knowledge_entries": knowledge_entry_count(),
             }
         host_busy, blocked_reason = self._host_busy()
         with self._lock:
@@ -266,6 +277,7 @@ class AiAssistant:
             "blocked_reason": blocked_reason,
             "idle_unload_seconds": self.idle_unload_seconds,
             "active_job_id": active_job_id,
+            "knowledge_entries": knowledge_entry_count(),
         }
 
     def submit_job(self, prompt, model_id=None, history=None) -> dict:
@@ -324,6 +336,7 @@ class AiAssistant:
                 "answer": "",
                 "error": "",
                 "tools_used": [],
+                "knowledge_refs": [],
                 "parameters": None,
                 "timings": None,
             }
@@ -364,6 +377,7 @@ class AiAssistant:
             "answer": job["answer"],
             "error": job["error"],
             "tools_used": list(job["tools_used"]),
+            "knowledge_refs": list(job.get("knowledge_refs", [])),
             "parameters": dict(job["parameters"]) if isinstance(job["parameters"], dict) else None,
             "timings": dict(job["timings"]) if isinstance(job["timings"], dict) else None,
         }
@@ -399,6 +413,18 @@ class AiAssistant:
             job = self._jobs.get(job_id)
             if job is not None:
                 job.update(fields)
+
+    def _record_knowledge_refs(self, job_id: str, ref_ids: list[str]) -> None:
+        if not ref_ids:
+            return
+        with self._lock:
+            job = self._jobs.get(job_id)
+            if job is None:
+                return
+            refs = job.setdefault("knowledge_refs", [])
+            for ref_id in ref_ids:
+                if ref_id and ref_id not in refs:
+                    refs.append(ref_id)
 
     def _list_models_tool(self) -> dict:
         items = []
@@ -446,6 +472,21 @@ class AiAssistant:
             if arguments:
                 return {"error": "get_host_status 不接受额外参数"}
             return self.host_status_fn(self.store)
+        if name == "search_knowledge":
+            query = arguments.get("query")
+            if not isinstance(query, str) or not query.strip():
+                return {"error": "query 必须是非空检索关键词"}
+            clean_query = query.strip()
+            if len(clean_query) > 200:
+                return {"error": "query 长度不能超过 200 个字符"}
+            top_k = arguments.get("top_k", 3)
+            if isinstance(top_k, bool) or not isinstance(top_k, int) or not 1 <= top_k <= 4:
+                return {"error": "top_k 必须是 1 到 4 的整数"}
+            if set(arguments) - {"query", "top_k"}:
+                return {"error": "存在未定义的参数字段"}
+            entries = search_knowledge(clean_query, top_k=top_k)
+            self._record_knowledge_refs(job_id, [entry["id"] for entry in entries])
+            return {"count": len(entries), "entries": entries}
         return {"error": f"不支持的工具：{name}"}
 
     def _chat_completion(self, messages: list[dict]) -> dict:
@@ -454,7 +495,7 @@ class AiAssistant:
             "messages": messages,
             "tools": TOOLS,
             "temperature": 0.2,
-            "max_tokens": 450,
+            "max_tokens": 650,
             "stream": False,
             "cache_prompt": False,
             "chat_template_kwargs": {"enable_thinking": False},
@@ -474,8 +515,25 @@ class AiAssistant:
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
             raise AiError(502, "llm_unreachable", "无法连接到本地推理服务，请稍后重试") from exc
 
-    def _build_messages(self, prompt: str, bound_model_id: str | None, history: list[dict[str, str]]) -> list[dict]:
+    def _build_messages(
+        self,
+        prompt: str,
+        bound_model_id: str | None,
+        history: list[dict[str, str]],
+        job_id: str | None = None,
+    ) -> list[dict]:
         system_content = BASE_SYSTEM_PROMPT
+        auto_hits = retrieve_for_prompt(prompt)
+        if auto_hits:
+            if job_id is not None:
+                self._record_knowledge_refs(job_id, [hit["id"] for hit in auto_hits])
+            blocks = [f"【{hit['title']}】\n{hit['content']}" for hit in auto_hits]
+            system_content += (
+                "\n\n<domain_knowledge>\n"
+                "请优先依据以下结构光三维重建与本机系统实测参考作答，准确引用其中的数值、阈值与步骤：\n"
+                + "\n\n".join(blocks)
+                + "\n</domain_knowledge>"
+            )
         if bound_model_id:
             meta_path = self.store / "models" / bound_model_id / "model.json"
             if meta_path.is_file():
@@ -512,7 +570,7 @@ class AiAssistant:
             model_ready = True
 
             self._update_job(job_id, stage="thinking", stage_label="正在理解需求与生成回答…")
-            messages = self._build_messages(prompt, bound_model_id, history)
+            messages = self._build_messages(prompt, bound_model_id, history, job_id=job_id)
             final_answer = ""
             final_timings = None
 
@@ -535,7 +593,11 @@ class AiAssistant:
                 if _round >= MAX_TOOL_ROUNDS:
                     raise AiError(502, "tool_round_limit", "模型工具调用轮次超限，未能完成总结")
 
-                self._update_job(job_id, stage="inspecting_model", stage_label="正在读取模型参数…")
+                round_tools = [str((c.get("function") or {}).get("name") or "") for c in calls]
+                if round_tools and all(t == "search_knowledge" for t in round_tools):
+                    self._update_job(job_id, stage="searching_knowledge", stage_label="正在检索结构光专业知识库…")
+                else:
+                    self._update_job(job_id, stage="inspecting_model", stage_label="正在读取模型参数…")
                 for idx, call in enumerate(calls):
                     fn_info = call.get("function") or {}
                     fn_name = str(fn_info.get("name") or "")
