@@ -1,0 +1,36 @@
+name: Publish Mobile Viewer Test Models
+
+on:
+  push:
+    branches:
+      - feat/mobile-v0.4-viewer-suite
+    paths:
+      - "applications/mobile_companion/scripts/generate_test_models.py"
+      - ".github/workflows/mobile-test-models.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publish-models:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Generate mm-scale PLY and STL test models
+        run: python3 applications/mobile_companion/scripts/generate_test_models.py /tmp/test_models
+
+      - name: Attach test models to mobile-v0.4-debug Pre-Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="mobile-v0.4-debug"
+          gh release upload "$TAG" \
+            /tmp/test_models/01_aspheric_lens_scan.ply \
+            /tmp/test_models/02_optical_housing_watertight.stl \
+            /tmp/test_models/03_scanned_vase_with_holes.stl \
+            /tmp/test_models/04_torus_knot_mesh_rgb.ply \
+            /tmp/test_models/05_torus_knot_cloud_compare.ply \
+            --clobber

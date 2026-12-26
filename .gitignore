@@ -1,4 +1,4 @@
-﻿# CMake / Visual Studio build outputs
+# CMake / Visual Studio build outputs
 **/build/
 **/CMakeFiles/
 CMakeCache.txt
@@ -58,6 +58,8 @@ compile_commands.json
 !*/
 !/.gitignore
 !/.gitattributes
+!/.github/workflows/mobile-companion-apk.yml
+!/.github/workflows/mobile-test-models.yml
 !/AGENTS.md
 !/CMakeLists.txt
 !/README.md
@@ -69,6 +71,7 @@ compile_commands.json
 !/applications/mobile_companion/app/src/**/*.kt
 !/applications/mobile_companion/app/src/**/*.xml
 !/applications/mobile_companion/scripts/*.ps1
+!/applications/mobile_companion/scripts/*.sh
 !/applications/mobile_companion/README.md
 !/applications/mobile_companion/PROTOCOL.md
 !/applications/mobile_companion/THIRD_PARTY.md
