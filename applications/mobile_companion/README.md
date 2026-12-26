@@ -1,5 +1,17 @@
 # 扫描伴侣 Android / Jetson 首版
 
+## v0.4：移动端三维点云与模型体验升级
+
+本轮升级聚焦三维查看器的渲染质量、交互精度与桌面级检测能力（保持原包名、离线存储与主机协议兼容）：
+
+- **GPU VBO/IBO 渲染管线**：点云与网格顶点/索引常驻显存，降低每帧 CPU 上传开销，提升旋转、缩放与平移流畅度。
+- **EDL 深度轮廓阴影与着色增强**：支持 Eye-Dome Lighting（EDL）深度轮廓增强、点大小调节以及科学伪彩着色。
+- **网格光学斑马纹与实体+线框**：支持表面光学斑马纹连续性检查与实体表面 + 线框叠加显示。
+- **长按放大镜精准 `mm` 三维测距**：长按拾取时弹出局部放大镜辅助对齐，基于原始毫米坐标输出两点三维空间距离。
+- **X/Y/Z 实时剖面切片**：支持沿 X/Y/Z 轴实时调节剖切平面，便于观察内部壁厚、空腔与截面轮廓。
+- **网格水密性体检与耗材估算**：自动检查网格水密性/非流形边并高亮破洞边界，计算封闭/近似体积与 PLA 耗材估算值。
+- **双模型同坐标系 A/B 叠加对比**：支持在同一毫米坐标系下叠加显示两个模型，便于对比不同扫描批次或重建结果。
+
 ## v0.3：Jetson 本地 AI 模型助手（2026-11-21）
 
 安装 `releases/ScanCompanion-Android-v0.3-debug.apk`（`versionCode 9`，沿用原包名与本地测试签名，可覆盖安装保留数据；旧 APK 保留）。底部导航栏、首页卡片、模型卡片和三维查看器工具栏新增 **AI 助手** 入口：
@@ -103,6 +115,18 @@ Android Studio 可直接打开本模块，使用 JDK17+。命令行脚本固定 
 ```
 
 首次 `-Bootstrap` 需要从官方站点下载并接受 Android SDK 许可；下载归档校验 SHA256。后续正常构建不必再次 Bootstrap。已有 `ANDROID_HOME` 时复用它，否则使用 `build/toolchain/sdk`。脚本读取既有环境/系统代理供 Gradle 使用，不修改系统设置；带身份验证代理应在私有 Gradle 配置设置，不能写入源码。默认执行 debug APK、9项 JVM 格式回归和 Android Lint。测试签名由 Android 工具生成，留本地，不纳入 Git。
+
+## Linux 构建
+
+Linux x86_64 环境下使用 `scripts/build-linux.sh`（同样固定 Gradle 8.13、Android SDK API 36 / `build-tools;36.0.0`，工具链与缓存均落在已忽略的 `build/` 目录）：
+
+```bash
+./scripts/build-linux.sh --bootstrap-only
+./scripts/build-linux.sh
+./scripts/build-linux.sh testDebugUnitTest lintDebug assembleDebug
+```
+
+脚本自动探测系统 `javac` 对应的 `JAVA_HOME`（可通过 `--java-home <path>` 覆盖），首次运行自动下载并校验 Gradle 8.13 与 Android Linux commandlinetools、非交互接受 SDK 许可并安装 `platform-tools`、`platforms;android-36`、`build-tools;36.0.0`。不带任务参数时默认执行 `assembleDebug testDebugUnitTest lintDebug`。
 
 ## 测试与验收
 
