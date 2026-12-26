@@ -1,0 +1,92 @@
+name: Build & Publish Mobile Companion Debug APK
+
+on:
+  push:
+    branches:
+      - feat/mobile-v0.4-viewer-suite
+    paths:
+      - "applications/mobile_companion/**"
+      - ".github/workflows/mobile-companion-apk.yml"
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Pre-release tag name"
+        required: false
+        default: "mobile-v0.4-debug"
+
+permissions:
+  contents: write
+
+jobs:
+  build-android-debug:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Build, test, and lint ScanCompanion Android APK
+        working-directory: applications/mobile_companion
+        run: ./scripts/build-linux.sh testDebugUnitTest lintDebug assembleDebug
+
+      - name: Prepare named APK and checksum
+        id: apk
+        working-directory: applications/mobile_companion
+        run: |
+          APK_SRC="app/build/outputs/apk/debug/app-debug.apk"
+          APK_OUT="ScanCompanion-Android-v0.4-debug.apk"
+          cp "$APK_SRC" "$APK_OUT"
+          SHA256="$(sha256sum "$APK_OUT" | awk '{print $1}')"
+          SIZE_BYTES="$(stat -c%s "$APK_OUT")"
+          echo "path=applications/mobile_companion/$APK_OUT" >> "$GITHUB_OUTPUT"
+          echo "name=$APK_OUT" >> "$GITHUB_OUTPUT"
+          echo "sha256=$SHA256" >> "$GITHUB_OUTPUT"
+          echo "size=$SIZE_BYTES" >> "$GITHUB_OUTPUT"
+
+      - name: Upload Actions Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ScanCompanion-Android-v0.4-debug
+          path: ${{ steps.apk.outputs.path }}
+          retention-days: 30
+
+      - name: Publish GitHub Pre-Release with Debug APK
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ inputs.release_tag || 'mobile-v0.4-debug' }}"
+          SHORT_SHA="${GITHUB_SHA::7}"
+          NOTES=$(cat <<EOF
+          ## ScanCompanion Android v0.4 (Debug Pre-release)
+
+          由 GitHub Actions 自动基于分支 \`${GITHUB_REF_NAME}\`（commit \`${SHORT_SHA}\`）编译并通过全部单元测试与 Lint 检查：
+
+          - **OpenGL ES 3.0 渲染升级**：GPU VBO/IBO 硬件缓冲、EDL 深度轮廓阴影（含强度与点大小调节）、5 种着色模式（原始/Y高度/Z高度/Turbo 科学伪彩/单色）、网格实体+线框与光学斑马纹（Zebra Stripes）。
+          - **三维精准测距（mm）**：长按防遮挡放大镜准星拾取（点云前景优先 + 网格射线-三角形求交），支持多段距离、ΔX/ΔY/ΔZ 显示及随截图保存。
+          - **实时 X/Y/Z 剖面切片**：片元级 60 FPS 切割与切面框线，支持反转保留侧。
+          - **网格 3D 打印体检**：水密性检测、破洞环数与开放边界/非流形边 3D 高亮、表面积（cm²）、闭合体积（cm³）及预计 PLA 克重估算。
+          - **双模型 A/B 叠加对比**：支持统一毫米坐标系叠加对比两份模型并调节透明度。
+
+          ### 安装校验与注意事项
+          - 文件名：\`${{ steps.apk.outputs.name }}\`
+          - 大小：\`${{ steps.apk.outputs.size }}\` bytes
+          - SHA256：\`${{ steps.apk.outputs.sha256 }}\`
+          - **签名提示**：本 APK 由 GitHub Actions 调试签名生成；若手机已安装旧版且需保留本地模型与配对信息，请拉取 \`${GITHUB_REF_NAME}\` 在原电脑本地运行 \`scripts/build.ps1\` 覆盖编译。
+          EOF
+          )
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${{ steps.apk.outputs.path }}" --clobber
+            gh release edit "$TAG" --title "ScanCompanion Android v0.4 (Debug Pre-release)" --notes "$NOTES" --prerelease
+          else
+            gh release create "$TAG" "${{ steps.apk.outputs.path }}" \
+              --target "$GITHUB_SHA" \
+              --prerelease \
+              --title "ScanCompanion Android v0.4 (Debug Pre-release)" \
+              --notes "$NOTES"
+          fi

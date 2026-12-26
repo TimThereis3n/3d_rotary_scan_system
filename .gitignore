@@ -58,6 +58,7 @@ compile_commands.json
 !*/
 !/.gitignore
 !/.gitattributes
+!/.github/workflows/mobile-companion-apk.yml
 !/AGENTS.md
 !/CMakeLists.txt
 !/README.md
