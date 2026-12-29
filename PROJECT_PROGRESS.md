@@ -1,8 +1,29 @@
 # 项目进度与交接记录
 
-更新日期：2026-11-16
+更新日期：2026-12-29
 
 项目：结构光三维重建与旋转扫描系统
+
+## 2026-12-26 Android 扫描伴侣 v0.4 点云与模型查看器升级（已合并至 codex 分支）
+
+按用户要求聚焦移动端 `applications/mobile_companion/` 的点云与三维模型查看/检验体验，未改动 Jetson 发布服务（`service/`）、本地 AI 助手（`AiAssistant*`）、主机进度（`HostProgress*`）、通信协议版本或 C++ 重建/ICP 核心代码。本轮通过 PR #2（合并提交 `4234b8f`，含 `2780a2e`、`3584290`、`ef30a89`）合入 `codex/platform-entries-and-scan-diagnostics`。
+
+核心改动（`versionCode = 10`，`versionName = "0.4"`）：
+
+- OpenGL ES 3.0 渲染与着色器（`ModelSurface.kt`、`ViewerShaders.kt`）：升级 GPU VBO/IBO 硬件缓冲与 EGL 上下文恢复；新增离屏深度纹理 EDL（Eye-Dome Lighting）轮廓阴影（带兼容回退）、点大小调节（1.0~8.0 px）、5 种着色模式（原始颜色、Y/Z 高度、无紫科学伪彩 Turbo、单色），以及网格实体+线框叠加与 `fwidth` 抗锯齿光学斑马纹（Zebra Stripes）。
+- 端侧几何体检与精准拾取（`ModelAnalysis.kt`、`ModelPicking.kt`）：纯 Kotlin 实现网格水密性与破洞分析（兼容索引 PLY 与非索引 STL 的 0.0005 mm 顶点焊接、破洞环数、开放边界/非流形边 3D 高亮、表面积 cm²、闭合体积 cm³ 与预计 PLA 克重 1.24 g/cm³），以及统一毫米坐标系的点云前景优先拾取与网格双面 Möller–Trumbore 射线-三角形求交（均支持剖面过滤）。
+- 移动端交互与工具箱（`ViewerActivity.kt`、`ViewerSheet.kt`、`ViewerOverlayView.kt`）：底部新增“工具”入口与单活悬浮工具条，支持长按上方 112 dp 防遮挡 2.5× 放大镜准星三维 mm 测距（标签随截图保留）、X/Y/Z 实时片元剖切、异步 3D 打印体检报告卡片与双模型同毫米坐标系 A/B 叠加对比。
+- Linux 构建与自动预发布：`applications/mobile_companion/scripts/build-linux.sh`、`scripts/generate_test_models.py` 及 `.github/workflows/mobile-companion-apk.yml`、`.github/workflows/mobile-test-models.yml`；已自动发布 GitHub Pre-Release `mobile-v0.4-debug`（含 `ScanCompanion-Android-v0.4-debug.apk` 及 5 份毫米级 PLY/STL 测试模型）。
+
+验证与边界：
+
+- `./scripts/build-linux.sh testDebugUnitTest lintDebug assembleDebug` 与 GitHub Actions 流水线全部通过：JVM 单元测试 31/31 通过（含新增 `ModelAnalysisTest` 7/7、`ModelPickingTest` 8/8），Android Lint 0 错误，生成 `app-debug.apk`（未提交至 Git 源码树）。
+- 用户已在红米 K70 真机下载预发布版 APK 与 5 个测试模型完成实际体验并反馈效果良好；尚未在 Android 模拟器/真机上重跑 `connectedAndroidTest` 仪器测试，也未重测本轮 APK 与 Jetson 局域网扫码联调（云端/Actions 构建为临时调试签名，如需无损覆盖原电脑旧版保留本地模型与配对，需在原电脑拉取分支执行 `scripts/build.ps1`）。
+
+后续交接待办（供新对话接棒）：
+
+- 若继续打磨 `ScanCompanion` 移动端：可按用户反馈微调真机手感，或扩展端侧去噪/简化、多段角度测量、导出带物理标尺截图、或后续再评估 Jetson/AI 联动。
+- 若继续推进主机/扫描端或合并主线：仍以 `codex/platform-entries-and-scan-diagnostics` 为当前最新开发分支，严格遵守 `AGENTS.md`（不自动推送 `main`、不擅改 ICP 默认行为）。
 
 ## 2026-11-16 Pi-Apps移除与STL AI编辑可行性（清理完成，未立项）
 
